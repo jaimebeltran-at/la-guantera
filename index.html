@@ -146,7 +146,7 @@ h3{font-size:18px}
 .tracks{display:flex;flex-direction:column}
 .tr{display:grid;grid-template-columns:44px minmax(0,1fr) auto auto auto;align-items:center;gap:12px;padding:6px 8px;border-radius:8px;min-height:56px}
 .tr:hover{background:rgba(255,255,255,.035)}
-.tr.cur{background:rgba(255,154,46,.07)}.tr.off{opacity:.38}
+.tr.cur{background:rgba(255,154,46,.07)}.tr.off{opacity:.38}.lyr-pend{animation:lyrP 1.4s ease-in-out infinite}@keyframes lyrP{50%{opacity:.4}}.pc-lyr{color:var(--sub);font-size:13px;letter-spacing:.1em;line-height:1.5}.pc-lyr.pend{animation:lyrP 1.4s ease-in-out infinite}
 .tr.cur .tt{color:var(--amber-hi)}
 .tr .cv{width:44px;height:44px;border-radius:4px;overflow:hidden;background:#2a2c30;display:grid;place-items:center;font:400 15px var(--f-display);color:rgba(255,245,230,.8)}
 .tr .cv img{width:100%;height:100%;object-fit:cover}
@@ -1354,23 +1354,162 @@ ACT.shDel=(el,e)=>{e&&e.stopPropagation();SH.del(+el.dataset.i);renderSearchResu
 ACT.shClear=()=>{SH.clear();renderSearchResults();};
 ACT.sFilt=el=>{S.sf=el.dataset.k;renderSearchResults();};
 ACT.trRadio=el=>{closeLayer&&closeLayer();playRadioFrom(el.dataset.tid);};
-function viewSearch(v){const inp=h('input',{type:'search',id:'q',placeholder:'¿Qué te apetece escuchar?',value:S.q,autocomplete:'off',enterkeyhint:'search','aria-label':'Buscar'});
+function viewSearch(v){setTimeout(()=>{try{FZ.get();}catch{}},80); // el índice de búsqueda, listo antes de la primera letra
+  const inp=h('input',{type:'search',id:'q',placeholder:'Canción, artista o un trozo de la letra',value:S.q,autocomplete:'off',enterkeyhint:'search','aria-label':'Buscar'});
   inp.addEventListener('input',debounce(()=>{S.q=inp.value;renderSearchResults();},160));
-  inp.addEventListener('keydown',e=>{if(e.key==='Enter'&&inp.value.trim()){SH.add({k:'q',q:inp.value.trim()});inp.blur();}});
+  inp.addEventListener('keydown',e=>{if(e.key==='Enter'&&inp.value.trim()){SH.add({k:'q',q:inp.value.trim()});S.q=inp.value;LYR.hurry=1;renderSearchResults();inp.blur();}});
   const box=h('div',{id:'results',class:'sec',style:'gap:22px'});
   box.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if(!el||!norm(S.q))return; // apunta en el historial lo que tocas
     if(el.dataset.act==='row'&&el.dataset.tid)SH.add({k:'t',id:el.dataset.tid});else if(el.dataset.act==='detail'&&el.dataset.id)SH.add({k:el.dataset.t,id:el.dataset.id});},true);
   v.append(h('h1',null,'Buscar'),h('div',{class:'search'},inp),box);renderSearchResults();
   if(!matchMedia('(pointer:coarse)').matches)setTimeout(()=>inp.focus(),30);}
-function searchModel(q){const words=q.split(' ').filter(Boolean),match=s=>words.every(w=>s.includes(w));
-  S.six=S.six&&S.six.n===S.tracks.size?S.six:{n:S.tracks.size,m:[...S.tracks.values()].map(t=>[t,norm([t.t,t.a,t.al,t.aa].join(' ')),norm(t.t||'')])};
-  const ts=[];for(const [t,all,tt] of S.six.m)if(match(all))ts.push([t,tt.startsWith(words[0])?0:match(tt)?1:2]);
-  ts.sort((a,b)=>a[1]-b[1]||(TASTE.p[b[0].id]||0)-(TASTE.p[a[0].id]||0)||coll.compare(a[0].t||'',b[0].t||''));
-  const ars=S.artists.filter(R=>match(norm(R.name))).sort((a,b)=>(norm(a.name).startsWith(words[0])?0:1)-(norm(b.name).startsWith(words[0])?0:1)||b.ids.length-a.ids.length);
-  const als=S.albums.filter(A=>match(norm(A.title+' '+A.artist)));
-  const tracks=ts.map(x=>x[0]);let top=null;
-  if(ars[0]&&norm(ars[0].name).startsWith(words[0]))top={k:'ar',R:ars[0]};else if(tracks[0]&&ts[0][1]===0)top={k:'t',t:tracks[0]};else if(ars[0])top={k:'ar',R:ars[0]};else if(als[0])top={k:'al',A:als[0]};else if(tracks[0])top={k:'t',t:tracks[0]};
-  return{tracks,ars,als,top};}
+/* ===================== búsqueda que perdona, como la de Spotify =====================
+   Encuentra la canción aunque esté mal escrita, sin tildes, a medias, con las palabras desordenadas o pegadas,
+   o escrita como suena («despasito», «bad buny», «titime pregunto», «vichota», «de spacito»). Va en el aparato, sin red:
+   un índice de palabras (se hace una vez) con erratas de una o dos letras, prefijos y una clave «como suena».
+   Las palabras raras pesan más que las corrientes («tití» dice más que «me»). Lo de la letra va aparte (LYR). */
+const FZ={ix:null,tc:new Map(),
+  N:s=>norm(String(s||'').replace(/\$/g,'s').replace(/['’`´]/g,'')).replace(/[^\p{L}\p{N}]+/gu,' ').trim(),
+  /* lo que sobra en los títulos bajados de YouTube: «(Video Oficial)», «[Official Audio]», «(Letra)»… */
+  clean:t=>String(t||'').replace(/[(\[{][^)\]}]*\b(official|oficial|v[ií]deo|videoclip|audio|lyrics?|letra|visuali[sz]er|hd|hq|4k|mv)\b[^)\]}]*[)\]}]/gi,' '),
+  /* cómo suena (español e inglés a oído): b=v, c/z/s, qu=k, ll=y=i, h muda, ge=je, ch=sh, letras dobles… */
+  ph:w=>w.replace(/x/g,'ks').replace(/ph/g,'f').replace(/sh|ch/g,'x').replace(/ll/g,'y').replace(/qu/g,'k').replace(/q/g,'k')
+    .replace(/g(?=[ei])/g,'j').replace(/gu(?=[ei])/g,'g').replace(/c(?=[ei])/g,'s').replace(/c/g,'k').replace(/z/g,'s')
+    .replace(/v/g,'b').replace(/w/g,'u').replace(/y/g,'i').replace(/h/g,'').replace(/m(?=[bp])/g,'n').replace(/ee/g,'i').replace(/oo/g,'u').replace(/(.)\1+/g,'$1'),
+  /* distancia de edición (letra de más, de menos, cambiada o dos al revés), cortando en cuanto pasa de «max» */
+  _r:[new Int32Array(64),new Int32Array(64),new Int32Array(64)],
+  dl(a,b,max){const la=a.length,lb=b.length;if(Math.abs(la-lb)>max||la>60||lb>60)return max+1;
+    let p2=this._r[0],p1=this._r[1],c=this._r[2];for(let j=0;j<=lb;j++)p1[j]=j;
+    for(let i=1;i<=la;i++){c[0]=i;let mn=i;const ca=a.charCodeAt(i-1);
+      for(let j=1;j<=lb;j++){const cb=b.charCodeAt(j-1);let v=p1[j-1]+(ca===cb?0:1);const d1=p1[j]+1,d2=c[j-1]+1;if(d1<v)v=d1;if(d2<v)v=d2;
+        if(i>1&&j>1&&ca===b.charCodeAt(j-2)&&a.charCodeAt(i-2)===cb&&p2[j-2]+1<v)v=p2[j-2]+1;c[j]=v;if(v<mn)mn=v;}
+      if(mn>max)return max+1;const t=p2;p2=p1;p1=c;c=t;}
+    return p1[lb];},
+  get(){return this.ix&&this.ix.src===S.tracks?this.ix:this.build();},
+  build(){const t0=performance.now(),tr=[...S.tracks.values()],n=tr.length,W=new Map(),words=[],df=[],post=[],stW=[],stF=[];
+    const wid=w=>{let i=W.get(w);if(i===undefined){i=words.length;W.set(w,i);words.push(w);df.push(0);post.push([]);}return i;};
+    const T=new Array(n),sp=s=>s?s.split(' '):[];
+    for(let k=0;k<n;k++){const t=tr[k],tn=this.N(this.clean(t.t)),ti=[],ai=[];
+      const put=(arr,f,into)=>{for(const w of arr){const i=wid(w);if(into)into.push(i);if(stW[i]!==k){stW[i]=k;df[i]++;}const c=i*4+f;if(stF[c]!==k){stF[c]=k;post[i].push(k*4+f);}}};
+      put(sp(tn),0,ti);put(sp(this.N((t.a||'')+(t.aa&&t.aa!==t.a?' '+t.aa:''))),1,ai);put(sp(this.N(t.al)),2,null);
+      T[k]={t,tn,ti,ai};}
+    const nw=words.length,idf=new Float32Array(nw);for(let i=0;i<nw;i++)idf[i]=Math.log(1+n/df[i]);
+    const P=post.map(a=>Int32Array.from(a)),ord=Int32Array.from(words.keys()).sort((a,b)=>words[a]<words[b]?-1:words[a]>words[b]?1:0);
+    const PH=new Map();for(let i=0;i<nw;i++){const p=this.ph(words[i]);const a=PH.get(p);if(a)a.push(i);else PH.set(p,[i]);}
+    const phs=[...PH.keys()].sort(),BG=new Map();
+    for(let i=0;i<nw;i++){const w='^'+words[i]+'$';for(let j=0;j<w.length-1;j++){const g=w.substr(j,2);if(w.indexOf(g)<j)continue;const a=BG.get(g);if(a)a.push(i);else BG.set(g,[i]);}}
+    const tokI=s=>sp(this.N(s)).map(w=>W.get(w)).filter(i=>i!==undefined);
+    const AR=S.artists.map(R=>({R,w:tokI(R.name),n:this.N(R.name)})),AL=S.albums.map(A=>({A,w:tokI(A.title),wa:tokI(A.artist),n:this.N(A.title)}));
+    this.tc.clear();this.ix={src:S.tracks,n,T,W,words,idf,P,ord,PH,phs,BG,AR,AL,cnt:new Uint8Array(nw),Wd:.8*Math.log(1+n),ms:Math.round(performance.now()-t0)};
+    return this.ix;},
+  lb(arr,key,get){let lo=0,hi=arr.length;while(lo<hi){const m=(lo+hi)>>1;if(get(arr[m])<key)lo=m+1;else hi=m;}return lo;},
+  hasPre(q){const ix=this.ix,j=this.lb(ix.ord,q,i=>ix.words[i]);return j<ix.ord.length&&ix.words[ix.ord[j]].startsWith(q);},
+  /* palabras del índice que pueden ser esta palabra de la búsqueda, con lo que se parecen (1 = igual) */
+  cand(q,last){const ck=q+(last?'|1':'|0'),hit=this.tc.get(ck);if(hit)return hit;
+    const ix=this.ix,{W,words,idf,ord,PH,phs,BG,cnt}=ix,ql=q.length,M=new Map(),put=(i,m)=>{const o=M.get(i);if(o===undefined||m>o)M.set(i,m);};
+    const ex=W.get(q);if(ex!==undefined)put(ex,1);
+    if(ql>=4||last){let c=0;for(let j=this.lb(ord,q,i=>words[i]);j<ord.length&&c<4000;j++,c++){const i=ord[j],w=words[i];if(!w.startsWith(q))break;if(w.length>ql)put(i,(ql>=3?(last?.5:.42):.3)+.45*ql/w.length);}}
+    const pq=this.ph(q),pe=PH.get(pq);if(pe&&pq.length>=2)for(const i of pe)put(i,i===ex?1:.9);
+    if(last&&pq.length>=3){let c=0;for(let j=this.lb(phs,pq,x=>x);j<phs.length&&c<2000;j++,c++){const p=phs[j];if(!p.startsWith(pq))break;if(p.length>pq.length)for(const i of PH.get(p))put(i,.4+.4*pq.length/p.length);}}
+    const md=ql>=7?2:ql>=4?1:0;
+    if(md){const g='^'+q+'$',tch=[];
+      for(let j=0;j<g.length-1;j++){const b=g.substr(j,2);if(g.indexOf(b)<j)continue;const L=BG.get(b);if(!L)continue;for(const i of L){if(!cnt[i])tch.push(i);if(cnt[i]<255)cnt[i]++;}}
+      const need=Math.max(1,(ql+1)-3*md);
+      for(const i of tch){const c=cnt[i];cnt[i]=0;if(c<need-(last?1:0))continue;const w=words[i];
+        if(c>=need&&Math.abs(w.length-ql)<=md){const d=this.dl(q,w,md);if(d>0&&d<=md)put(i,d===1?(ql>=5?.8:.72):.62);}
+        if(last&&w.length>ql){const d=this.dl(q,w.slice(0,ql),md);if(d>0&&d<=md)put(i,(d===1?.6:.5)*(.7+.3*ql/w.length));}}}
+    if(ql>=4){let good=false;for(const m of M.values())if(m>=.8){good=true;break;}
+      if(!good)for(let i=0;i<words.length;i++){const w=words[i];if(w.length>ql+1&&w.includes(q))put(i,.5);}}
+    let best=0,bi=-1;for(const [i,m] of M)if(m>best||(m===best&&idf[i]<idf[bi])){best=m;bi=i;}
+    let list=[...M];if(list.length>600){list.sort((a,b)=>b[1]-a[1]);list.length=600;}
+    const r={q,list,map:M,best,W:bi>=0?idf[bi]:ix.Wd};if(this.tc.size>500)this.tc.clear();this.tc.set(ck,r);return r;},
+  /* la búsqueda tal cual se escribe → palabras: junta las partidas («de spacito») y parte las pegadas («titime») */
+  prep(qRaw){const ix=this.get();let qt=this.N(qRaw).split(' ').filter(Boolean).slice(0,14);const has=w=>ix.W.has(w);
+    for(let i=0;i+1<qt.length;i++){const a=qt[i],b=qt[i+1],j=a+b;if((!has(a)||!has(b))&&(has(j)||ix.PH.has(this.ph(j)))){qt.splice(i,2,j);i--;}}
+    qt=qt.flatMap((w,i,arr)=>{const last=i===arr.length-1;if(w.length<5||has(w)||ix.PH.has(this.ph(w)))return[w];
+      let bs=null,bv=0;for(let s=2;s<=w.length-2;s++){const a=w.slice(0,s),b=w.slice(s),ia=ix.W.get(a);if(ia===undefined)continue;const ib=ix.W.get(b);
+        const v=ib!==undefined?ix.idf[ia]+ix.idf[ib]:last&&this.hasPre(b)?ix.idf[ia]+1:0;if(v>bv){bv=v;bs=[a,b];}}
+      return bs&&this.cand(w,last).best<.78?bs:[w];});
+    return{qt,C:qt.map((w,i)=>this.cand(w,i===qt.length-1))};},
+  /* canciones, artistas y álbumes que encajan, ordenados como en Spotify; «strength» dice si lo encontrado es claro (0–1) */
+  search(qRaw){const ix=this.get(),qn=this.N(qRaw);if(!ix.n||!qn)return null;const mm=this._mm;if(mm&&mm.qn===qn&&mm.ix===ix&&Date.now()-mm.at<4000)return mm.r;
+    const {qt,C}=this.prep(qRaw),k=qt.length;if(!k)return null;
+    const qj=qt.join(' '),n=ix.n,FW=[1,.94,.55,0];
+    if(!this.acc||this.acc.length<k*n)this.acc=new Float32Array(Math.max(k,6)*n);if(!this.mk||this.mk.length<n)this.mk=new Uint8Array(n);
+    const acc=this.acc,mk=this.mk,touched=[];acc.fill(0,0,k*n);
+    for(let qi=0;qi<k;qi++){const base=qi*n;for(const [wi,m] of C[qi].list){const L=ix.P[wi];for(let z=0;z<L.length;z++){const code=L[z],tr=code>>2,v=m*FW[code&3];
+      if(v>acc[base+tr]){acc[base+tr]=v;if(!mk[tr]){mk[tr]=1;touched.push(tr);}}}}}
+    const Wq=C.map(c=>c.W),den=Wq.reduce((s,x)=>s+x,0)||1,th=C.map((c,i)=>i===k-1&&c.q.length<3?.25:.5),km=C.filter((c,i)=>c.best>=th[i]).length,need=km<=2?km:Math.ceil(km*.6);
+    const dbest=C.reduce((s,c,i)=>s+Wq[i]*c.best,0)||1; // lo máximo alcanzable con lo escrito (con erratas, menos)
+    let res=[];for(const tr of touched){mk[tr]=0;let num=0,cnt=0;for(let qi=0;qi<k;qi++){const v=acc[qi*n+tr];if(v>0){num+=Wq[qi]*v;if(v>=th[qi])cnt++;}}res.push([tr,num/den,cnt,0]);}
+    let ok=need?res.filter(r=>r[2]>=need):[];if(!ok.length&&km)ok=res.filter(r=>r[2]>=Math.max(1,Math.ceil(km/3)));res=ok;
+    res.sort((a,b)=>b[1]-a[1]);if(res.length>1500)res.length=1500;
+    for(let x=0;x<res.length;x++){const r=res[x],T=ix.T[r[0]],tn=T.tn;let b=0;
+      if(x<400){if(tn===qn||tn===qj)b+=.3;else if(qn.length>=3&&(tn.startsWith(qn)||tn.startsWith(qj)))b+=.14;else if(k>=2&&(tn.includes(qn)||tn.includes(qj)))b+=.08;
+        let cov=0,tot=0;for(const wi of T.ti){const id=ix.idf[wi];tot+=id;for(let qi=0;qi<k;qi++)if((C[qi].map.get(wi)||0)>=.6){cov+=id;break;}}if(tot)b+=.1*cov/tot;}
+      const id=T.t.id;r[3]=r[1]+b+.03*Math.min(1,(TASTE.p[id]||0)/8)+(S.likes[id]?.02:0);}
+    res.sort((a,b)=>b[3]-a[3]||coll.compare(ix.T[a[0]].t.t||'',ix.T[b[0]].t.t||''));if(res.length>600)res.length=600;
+    const ars=[];for(const a of ix.AR){if(!a.w.length)continue;let num=0;const hw=new Set();
+      for(let qi=0;qi<k;qi++){let bm=0,bw=-1;for(const wi of a.w){const m=C[qi].map.get(wi)||0;if(m>bm){bm=m;bw=wi;}}if(bm>0){num+=Wq[qi]*bm;if(bm>=.6)hw.add(bw);}}
+      if(!num)continue;let nc=0,nt=0;for(const wi of a.w){nt+=ix.idf[wi];if(hw.has(wi))nc+=ix.idf[wi];}
+      const qs=num/den,qr=Math.min(1,num/dbest),ns=nt?nc/nt:0,st=qn.length>=2&&(a.n.startsWith(qn)||a.n.startsWith(qj));if(qs<.45||(ns<.4&&!st))continue;
+      ars.push({R:a.R,s:qr*(.6+.4*ns)+(st?.2:0)+.04*Math.min(1,a.R.ids.length/40),qs,qr,ns,st});}
+    ars.sort((x,y)=>y.s-x.s);
+    const als=[];for(const a of ix.AL){let num=0,tm=0;for(let qi=0;qi<k;qi++){let bm=0,ba=0;for(const wi of a.w){const m=C[qi].map.get(wi)||0;if(m>bm)bm=m;}for(const wi of a.wa){const m=C[qi].map.get(wi)||0;if(m>ba)ba=m;}
+        if(bm>=.5)tm++;const v=Math.max(bm,ba*.85);if(v>0)num+=Wq[qi]*v;}
+      const qs=num/den;if(qs<.5||(!tm&&qs<.8))continue;als.push({A:a.A,s:qs+(tm?.1:0)+(a.n===qn?.3:qn.length>=3&&a.n.startsWith(qn)?.12:0),ex:a.n===qn});}
+    als.sort((x,y)=>y.s-x.s);
+    const tracks=res.map(r=>ix.T[r[0]].t),t0=res[0],A0=ars[0],L0=als[0],exact=!!t0&&(ix.T[t0[0]].tn===qn||ix.T[t0[0]].tn===qj);let top=null;
+    if(A0&&A0.st&&!exact)top={k:'ar',R:A0.R};
+    else if(A0&&A0.qr>=.9&&A0.ns>=.99&&!exact)top={k:'ar',R:A0.R};
+    else if(L0&&L0.ex&&!exact)top={k:'al',A:L0.A};
+    else if(t0&&t0[1]>=.5)top={k:'t',t:tracks[0]};
+    else if(A0)top={k:'ar',R:A0.R};else if(L0)top={k:'al',A:L0.A};
+    const strength=Math.max(t0?t0[1]:0,A0?A0.qs*(.5+.5*A0.ns):0,L0&&L0.ex?1:0);
+    const out={tracks,ts:res.map(r=>r[1]),ars:ars.map(x=>x.R),als:als.map(x=>x.A),top,strength,exact,qn,words:k};this._mm={qn,ix,at:Date.now(),r:out};return out;},
+  /* ¿está en tu música esta canción (título y artista, p. ej. lo que dice Claude)? → ids, la mejor primero */
+  match(t,a){const ix=this.get();t=this.clean(t).replace(/[(\[]\s*(feat|ft|featuring|with|con)\b[^)\]]*[)\]]/gi,' ').replace(/\s(feat|ft|featuring)\.?\s.*$/i,'');
+    const tt=this.N(t).split(' ').filter(Boolean);if(!tt.length||!ix.n)return[];
+    const Ct=tt.map(w=>this.cand(w,false)),Wt=Ct.reduce((s,c)=>s+c.W,0)||1,sc=new Map();
+    const AP=[a,...String(a||'').split(/\s*(?:,|&|\+|\by\b|\bx\b|\band\b|\bfeat\.?|\bft\.?|\bcon\b)\s*/i)].map(x=>this.N(x).split(' ').filter(Boolean)).filter(x=>x.length).map(at=>{const Ca=at.map(w=>this.cand(w,false));return{Ca,Wa:Ca.reduce((s,c)=>s+c.W,0)||1};});
+    for(const c of Ct){const seen=new Map();for(const [wi,m] of c.list){if(m<.6)continue;const L=ix.P[wi];for(let z=0;z<L.length;z++){const code=L[z];if(code&3)continue;const tr=code>>2;if(m>(seen.get(tr)||0))seen.set(tr,m);}}
+      for(const [tr,m] of seen)sc.set(tr,(sc.get(tr)||0)+c.W*m);}
+    const res=[];for(const [tr,v] of sc){const ts=v/Wt;if(ts<.8)continue;const T=ix.T[tr];
+      let cov=0,tot=0;for(const wi of T.ti){const id=ix.idf[wi];tot+=id;if(Ct.some(c=>(c.map.get(wi)||0)>=.6))cov+=id;}const tc=tot?cov/tot:0;
+      const tw=T.ai.concat(T.ti);let as=0;for(const {Ca,Wa} of AP){let an=0;for(const c of Ca){let bm=0;for(const wi of tw){const m=c.map.get(wi)||0;if(m>bm)bm=m;}an+=c.W*bm;}if(an/Wa>as)as=an/Wa;}
+      if(!(as>=.5&&tc>=.34)&&!(tc>=.85&&tt.length>=3))continue;res.push([T.t.id,ts+.6*as+.3*tc]);}
+    res.sort((x,y)=>y[1]-x[1]);return res.filter((r,i)=>i<3&&r[1]>=res[0][1]-.15).map(r=>r[0]);}};
+
+/* por la letra: con la clave de Claude, si lo escrito parece un trozo de canción (o en tu música no sale nada claro), se le pregunta
+   qué canción puede ser y se busca en tu biblioteca. Solo viaja lo que escribes y los nombres de tus artistas; se recuerda para no repetir */
+const LYR={mem:null,pend:new Set(),fail:new Map(),tm:0,off:false,
+  load(){if(this.mem)return;this.mem=new Map();try{for(const [k,v] of (LS.get('lyrQ',[])||[]))if(v&&v.c)this.mem.set(k,v);}catch{}},
+  save(){try{LS.set('lyrQ',[...this.mem].slice(-150).map(([k,v])=>[k,{at:v.at,c:v.c}]));}catch{}},
+  can(){return!this.off&&!!(S.cfg.apiKey||'').trim()&&navigator.onLine&&!prefs.offline&&S.tracks.size>0;},
+  get(q){this.load();const k=FZ.N(q),e=this.mem.get(k);return e&&Date.now()-e.at<30*864e5?e:null;},
+  worth(q,M){const k=FZ.N(q);if(k.length<5||(M&&M.exact))return false;return!M||M.strength<.62||(k.split(' ').length>=4&&M.strength<.85);},
+  /* lo que hay que enseñar: canciones tuyas que pueden ser, las que no tienes, y si aún se está preguntando */
+  view(q,M,cb){const k=FZ.N(q);if(this.tk&&this.tk!==k){clearTimeout(this.tm);this.tk=null;}if(!k)return null;const e=this.get(q);
+    if(!e){if(this.can()&&this.worth(q,M)&&!(Date.now()-(this.fail.get(k)||0)<5*60e3)){if(!this.pend.has(k)){clearTimeout(this.tm);this.tk=k;this.tm=setTimeout(()=>{this.tk=null;this.ask(q,cb);},this.hurry?0:800);}this.hurry=0;return{pend:true,ids:[],miss:[]};}return null;}
+    const ix=FZ.get();if(e._ix!==ix){const ids=[],miss=[];for(const s of e.c){const f=FZ.match(s.t,s.a);if(f.length){for(const id of f)if(!ids.includes(id))ids.push(id);}else miss.push(s);}e._v={ids,miss};e._ix=ix;}
+    return{pend:false,ids:e._v.ids,miss:e._v.miss};},
+  artists(){const a=[...S.artists].sort((x,y)=>y.ids.length-x.ids.length);let s='',n=0;for(const R of a){if(s.length>24000)break;s+=(n++?'; ':'')+R.name;}return s;},
+  async ask(q,cb){const k=FZ.N(q);if(this.pend.has(k)||this.get(q))return;this.pend.add(k);
+    const sys=[{type:'text',text:'Ayudas a encontrar canciones en el reproductor de música personal de alguien. Su música es sobre todo de estos artistas: '+this.artists()+'.',cache_control:{type:'ephemeral'}}];
+    const pr='Ha escrito en el buscador: «'+String(q).trim().slice(0,200)+'»\n'+
+      'Puede ser el título mal escrito, incompleto o traducido, un trozo de la letra (a menudo del estribillo, quizá mal recordado o escrito tal como suena), el artista con faltas, o una mezcla de todo.\n'+
+      'Di qué canciones pueden ser, de más a menos probable (máximo 5). Si encaja alguna de sus artistas, ponla antes; si está claro que es de otro artista, dila igual.\n'+
+      'Responde SOLO con un array JSON y nada más: [{"t":"título original","a":"artista principal"}]. Si no tienes ni idea, responde []. No escribas letras de canciones.';
+    try{const out=await withTO(claudeAsk(pr,300,{system:sys}),15000);let arr=[];const m=String(out||'').match(/\[[\s\S]*\]/);if(m){try{arr=JSON.parse(m[0]);}catch{}}
+      const c=(Array.isArray(arr)?arr:[]).filter(x=>x&&x.t).slice(0,5).map(x=>({t:String(x.t).slice(0,120),a:String(x.a||'').slice(0,80)}));
+      this.mem.set(k,{at:Date.now(),c});if(this.mem.size>170)this.mem.delete(this.mem.keys().next().value);this.save();}
+    catch(e){this.fail.set(k,Date.now());if(e&&/^(bad_key|no_credit|no_key)$/.test(e.code))this.off=true;}
+    finally{this.pend.delete(k);}
+    try{cb&&cb(q);}catch{}},
+  /* «Puede que sea «X» de Y, pero no está en tu música» */
+  missTxt(L){const s=L&&!L.ids.length&&L.miss[0];return s?'Puede que sea «'+s.t+'»'+(s.a?' de '+s.a:'')+', pero no está en tu música.':'';}};
+
+function searchModel(q){return FZ.search(q)||{tracks:[],ars:[],als:[],top:null,strength:0,exact:false,qn:'',words:0};}
 function exploreTiles(){const cols=['#a8420a','#c4561a','#8a2a3a','#4a2a14','#9a2a5a','#6a5a14','#5a1a0a','#2a5a4a','#7a4a10'];
   return h('div',{class:'sec'},secH('Explorar todo'),h('div',{style:'display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px'},
     ...PC.ST.map((st,i)=>h('button',{class:'card',...(st.key==='likes'?{'data-act':'detail','data-t':'likes'}:{'data-act':'playStn','data-k':st.key}),style:'aspect-ratio:16/9;border-radius:8px;padding:12px;display:flex;align-items:flex-start;justify-content:flex-start;text-align:left;background:linear-gradient(135deg,'+cols[i%cols.length]+',#140a04 130%);color:#fff;font-weight:700;font-size:16px'},st.full)),
@@ -1384,19 +1523,22 @@ function renderSearchResults(){const box=$('#results');if(!box)return;box.textCo
         h('button',{class:'ibtn','data-act':'shDel','data-i':i,'aria-label':'Quitar del historial'},ic('close')));})),
       h('div',null,h('button',{class:'pbtn ghost','data-act':'shClear'},'Borrar búsquedas recientes'))));
     box.append(exploreTiles());return;}
-  const M=searchModel(q),f=S.sf||'todo';
+  const M=searchModel(S.q),f=S.sf||'todo',L=LYR.view(S.q,M,qq=>{if(qq===S.q)renderSearchResults();}),lyr=L?L.ids.filter(id=>S.tracks.has(id)):[],weak=!M.top||M.strength<.6,miss=LYR.missTxt(L);
+  let tids=M.tracks.map(t=>t.id);if(lyr.length&&weak)tids=[...lyr,...tids.filter(id=>!lyr.includes(id))]; // si en tu música no sale nada claro, manda lo de la letra
   const chips=h('div',{class:'row',style:'position:sticky;top:0;z-index:2;background:var(--bg);padding:6px 0'},...[['todo','Todo'],['canciones','Canciones'],['artistas','Artistas'],['albumes','Álbumes']].map(([k,nm])=>h('button',{class:'chip'+(f===k?' on':''),'data-act':'sFilt','data-k':k},nm)));
-  box.append(chips);
-  if(!M.tracks.length&&!M.als.length&&!M.ars.length){box.append(h('div',{class:'sub'},'Nada con «'+S.q+'». Prueba con otra palabra.'));return;}
-  if(f==='canciones'){box.append(trackList(M.tracks.slice(0,400).map(t=>t.id),'search',{step:60}));return;}
+  box.append(chips);if(L&&L.pend)box.append(h('div',{class:'sub lyr-pend'},'Buscando también por la letra…'));else if(miss&&weak&&(tids.length||M.ars.length||M.als.length))box.append(h('div',{class:'sub'},miss));
+  if(!tids.length&&!M.als.length&&!M.ars.length){if(!(L&&L.pend))box.append(h('div',{class:'sub'},miss||('Nada con «'+S.q+'». Prueba con otra palabra'+((S.cfg.apiKey||'').trim()?'.':' (con tu clave de Claude, en Ajustes, también busco por la letra).'))));return;}
+  if(f==='canciones'){box.append(trackList(tids.slice(0,400),'search',{step:60}));return;}
   if(f==='artistas'){box.append(h('div',{class:'grid'},...M.ars.slice(0,60).map(artistCard)));return;}
   if(f==='albumes'){box.append(h('div',{class:'grid'},...M.als.slice(0,60).map(albumCard)));return;}
-  const tp=M.top;if(tp){let c;
+  const tp=lyr.length&&weak?{k:'t',t:getTrack(lyr[0])}:M.top;if(tp&&(tp.k!=='t'||tp.t)){let c;
     if(tp.k==='ar')c=h('button',{class:'card','data-act':'detail','data-t':'ar','data-id':tp.R.id,style:'display:flex;gap:16px;align-items:center;padding:14px;text-align:left;background:var(--card,#1c1d21);border-radius:10px'},fillCover(h('div',{class:'cover',style:'width:84px;height:84px;border-radius:50%;flex:none'}),tp.R.cover,tp.R.name),h('div',{style:'min-width:0'},h('div',{style:'font-size:22px;font-weight:700'},tp.R.name),h('div',{class:'sub'},'Artista · '+plural(tp.R.ids.length,'canción','canciones'))));
     else if(tp.k==='al')c=h('button',{class:'card','data-act':'detail','data-t':'al','data-id':tp.A.id,style:'display:flex;gap:16px;align-items:center;padding:14px;text-align:left;background:var(--card,#1c1d21);border-radius:10px'},fillCover(h('div',{class:'cover',style:'width:84px;height:84px;flex:none'}),tp.A.cover,tp.A.title),h('div',{style:'min-width:0'},h('div',{style:'font-size:22px;font-weight:700'},tp.A.title),h('div',{class:'sub'},'Álbum · '+tp.A.artist)));
     else{const tok=regList([tp.t.id]);LISTS.get(tok).src='search';c=h('div',{class:'card','data-act':'row','data-l':tok,'data-i':0,'data-tid':tp.t.id,role:'button',tabindex:'0',style:'display:flex;gap:16px;align-items:center;padding:14px;background:var(--card,#1c1d21);border-radius:10px;cursor:pointer'},fillCover(h('div',{class:'cover',style:'width:84px;height:84px;flex:none'}),tp.t.c,tp.t.al||tp.t.t),h('div',{style:'min-width:0'},h('div',{style:'font-size:22px;font-weight:700'},tp.t.t||'Sin título'),h('div',{class:'sub'},'Canción · '+(tp.t.a||''))));}
     box.append(h('div',{class:'sec'},secH('Mejor resultado'),c));}
-  if(M.tracks.length)box.append(h('div',{class:'sec'},secH('Canciones',M.tracks.length>4?h('button',{class:'chip','data-act':'sFilt','data-k':'canciones'},'Ver las '+M.tracks.length):null),trackList(M.tracks.slice(0,4).map(t=>t.id),'search')));
+  if(tids.length)box.append(h('div',{class:'sec'},secH('Canciones',tids.length>4?h('button',{class:'chip','data-act':'sFilt','data-k':'canciones'},'Ver las '+tids.length):null),trackList(tids.slice(0,4),'search')));
+  const extra=weak?[]:lyr.filter(id=>!tids.slice(0,4).includes(id));
+  if(extra.length)box.append(h('div',{class:'sec'},secH('Quizás buscas'),trackList(extra.slice(0,5),'search')));else if(miss&&!weak)box.append(h('div',{class:'sub'},miss));
   if(M.ars.length)box.append(h('div',{class:'sec'},secH('Artistas',M.ars.length>8?h('button',{class:'chip','data-act':'sFilt','data-k':'artistas'},'Ver todos'):null),h('div',{class:'grid'},...M.ars.slice(0,8).map(artistCard))));
   if(M.als.length)box.append(h('div',{class:'sec'},secH('Álbumes',M.als.length>8?h('button',{class:'chip','data-act':'sFilt','data-k':'albumes'},'Ver todos'):null),h('div',{class:'grid'},...M.als.slice(0,8).map(albumCard))));}
 
@@ -1732,26 +1874,31 @@ const DJ_PRESETS=[
 const DJ={busy:false,title:'',got:0,err:''};
 function topArtistsLocal(n){const a=(S.stats&&S.stats.art)||{};return Object.entries(a).sort((x,y)=>y[1]-x[1]).slice(0,n).map(x=>x[0]);}
 function topIdsLocal(n){const p=(S.stats&&S.stats.plays)||{};return Object.entries(p).sort((x,y)=>y[1]-x[1]).slice(0,n).map(x=>x[0]).filter(id=>S.tracks.has(id));}
-function libListing(maxBytes=150000){const idx=[],lines=[];let bytes=0;
-  const pick=S.tracks.size>2600?new Set([...likedIds(),...topIdsLocal(400),...shuffleArr(S.allIds).slice(0,1800)]):null;
-  for(const A of S.albums){const ids=pick?A.ids.filter(id=>pick.has(id)):A.ids;if(!ids.length)continue;const t0=S.tracks.get(ids[0]);
+function libListing(maxBytes=150000,must=[]){const idx=[],lines=[];let bytes=0;const ms=new Set(must);
+  const pick=S.tracks.size>2600?new Set([...must,...likedIds(),...topIdsLocal(400),...shuffleArr(S.allIds).slice(0,1800)]):null;
+  const albums=ms.size?[...S.albums.filter(A=>A.ids.some(id=>ms.has(id))),...S.albums.filter(A=>!A.ids.some(id=>ms.has(id)))]:S.albums;
+  for(const A of albums){const ids=pick?A.ids.filter(id=>pick.has(id)):A.ids;if(!ids.length)continue;const t0=S.tracks.get(ids[0]);
     const head='## '+A.artist+' — '+A.title+(A.year?' ('+A.year+')':'')+(t0.g?' ['+t0.g+']':'');lines.push(head);bytes+=head.length+1;
     for(const id of ids){const t=S.tracks.get(id),line=idx.length+' '+(t.t||'?')+(t.a&&t.a!==A.artist?' — '+t.a:'');idx.push(id);lines.push(line);bytes+=line.length+1;}
     if(bytes>maxBytes)break;}
   return{text:lines.join('\n'),idx};}
+/* «pon tití me preguntó», «ponme la de no se que de la playa»: lo que suene a una canción concreta se busca (con erratas) y va en la lista que ve el DJ */
+function djMust(req){try{const q=String(req||'').replace(/^\s*(oye\s+)?(claude\s+)?(pon(me|nos|la|las)?|quiero\s+(escuchar|oir|oír)|reproduce|play|toca)\s+/i,'').replace(/^(la\s+canci[oó]n\s+(de\s+)?|la\s+de\s+|una\s+de\s+)/i,'');
+  const M=FZ.search(q),ids=M?M.tracks.slice(0,3).filter((t,i)=>M.ts[i]>=.7).map(t=>t.id):[];const L=LYR.get(q);if(L)for(const x of L.c)ids.push(...FZ.match(x.t,x.a));return[...new Set(ids)].slice(0,8);}catch{return[];}}
 function djPrompt(req,n,listing){const d=new Date();
   const when=d.toLocaleDateString('es-ES',{weekday:'long'})+', '+d.toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'});
   const where=device?{car:'en el coche',phone:'en el móvil',pc:'en el ordenador'}[device.kind]:'';const top=topArtistsLocal(8).join(', ');
   const recent=((S.stats&&S.stats.recent)||[]).slice(0,15).map(r=>getTrack(r[0])).filter(Boolean).map(t=>t.t+' — '+t.a).join('; ');
   return 'Haces de DJ en el reproductor de música personal de quien te escribe. Solo puedes elegir canciones de SU biblioteca, que va al final: cada canción lleva delante un número.\n'+
     'Petición: '+req+'\nContexto: '+when+(where?', escuchando '+where:'')+'.'+(top?' Artistas que más escucha este mes: '+top+'.':'')+(recent?' Acaba de escuchar (no las repitas): '+recent+'.':'')+'\n'+
+    'Si pide una canción concreta (aunque la diga mal, a medias o cantando un trozo de la letra), ponla la primera y sigue con otras que peguen.\n'+
     'Arma una sesión de unas '+n+' canciones (menos si no hay suficientes que encajen) con un orden que fluya en energía, ritmo y época. No pongas más de dos seguidas del mismo artista. Usa lo que sabes de cada artista y canción para acertar con el ambiente.\n'+
     'Responde SOLO con líneas JSON, una por línea, sin nada más:\nprimera línea: {"titulo":"nombre corto y con gracia para la sesión","intro":"una frase en español de España, como un locutor de radio elegante, sin emojis"}\n'+
     'después, una línea por canción, en orden: {"n":número}\n\nBIBLIOTECA\n'+listing;}
-async function claudeAsk(prompt,maxTokens=1600){const key=(S.cfg.apiKey||'').trim();if(!key)throw{code:'no_key'};if(!navigator.onLine)throw{code:'offline'};
+async function claudeAsk(prompt,maxTokens=1600,opt={}){const key=(S.cfg.apiKey||'').trim();if(!key)throw{code:'no_key'};if(!navigator.onLine)throw{code:'offline'};
   for(const model of [S.cfg.model||'claude-haiku-5-5','claude-haiku-4-5']){
     const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-      body:JSON.stringify({model,max_tokens:maxTokens,messages:[{role:'user',content:prompt}]})});
+      body:JSON.stringify({model,max_tokens:maxTokens,...(opt.system?{system:opt.system}:{}),messages:[{role:'user',content:prompt}]})});
     const j=await r.json().catch(()=>({}));
     if(r.status===404&&model!=='claude-haiku-4-5')continue;
     if(!r.ok)throw{code:r.status===401?'bad_key':r.status===429?'rate_limited':(r.status===529||r.status===503)?'overloaded':r.status===400&&/credit/i.test((j.error&&j.error.message)||'')?'no_credit':'http_'+r.status};
@@ -1763,7 +1910,7 @@ function djErr(code){return code==='no_key'?'Pon tu clave de la API de Anthropic
 async function runDj(req,label){
   if(!S.tracks.size){toast('Primero busca tus canciones en Tu Drive');return;}if(!S.cfg.apiKey){toast(djErr('no_key'),5000);return;}if(DJ.busy)return;
   Object.assign(DJ,{busy:true,err:'',title:label||'Sesión a medida',got:0});renderDjStatus();toast('El DJ está eligiendo…',2500);
-  const {text,idx}=libListing();const n=Math.max(8,Math.min(25,Math.round(idx.length/3)));const ids=[];
+  const {text,idx}=libListing(150000,djMust(req));const n=Math.max(8,Math.min(25,Math.round(idx.length/3)));const ids=[];
   try{const out=await claudeAsk(djPrompt(req,n,text));
     for(const raw of out.split('\n')){const line=raw.trim().replace(/^```(json)?/,'').replace(/```$/,'').trim();if(!line)continue;let o;try{o=JSON.parse(line);}catch{continue;}
       if(o&&o.titulo){DJ.title=String(o.titulo).slice(0,60);if(o.intro)toast(String(o.intro).slice(0,220),7000);continue;}
@@ -4671,7 +4818,7 @@ class CarUI extends Component{
   async djThink(){clearTimeout(this.djTO);const req=(this.djR.said||'').trim();
     if(!req){this.djFail(this.djErrC==='not-allowed'||this.djErrC==='service-not-allowed'?'DALE PERMISO AL MICRO':'NO TE HE OÍDO');this.djErrC=null;return;}
     this.setState({djStep:'think',djTs:Date.now(),djAng:-48});this.relay(0);
-    try{const {text,idx}=libListing();const n=Math.max(8,Math.min(25,Math.round(idx.length/3)));const out=await claudeAsk(djPrompt(req,n,text));const ids=[];let title='A TU GUSTO',intro='';
+    try{const {text,idx}=libListing(150000,djMust(req));const n=Math.max(8,Math.min(25,Math.round(idx.length/3)));const out=await claudeAsk(djPrompt(req,n,text));const ids=[];let title='A TU GUSTO',intro='';
       for(const raw of out.split('\n')){const line=raw.trim().replace(/^```(json)?/,'').replace(/```$/,'').trim();if(!line)continue;let o;try{o=JSON.parse(line);}catch{continue;}
         if(o&&o.titulo){title=String(o.titulo).slice(0,40);if(o.intro)intro=String(o.intro).slice(0,150);continue;}const id=o&&o.n!=null?idx[+o.n]:null;if(id&&!ids.includes(id))ids.push(id);}
       if(this.state.scr!=='dj')return;
@@ -4961,7 +5108,7 @@ function pcBuild(){const root=pcE('pc');root.innerHTML=`
 <header class="pc-top">
   <div class="pc-logo"><img src="icon-192.png" alt="" width="28" height="28" style="border-radius:7px"><span class="pc-dot pc-glow" style="font-size:18px">SPOTICAR</span></div>
   <button class="pc-home" id="pcHome" aria-label="Inicio">${PCI.home}</button>
-  <label class="pc-srch" id="pcSrchL"><span style="color:#c4561a;display:grid">${PCI.search}</span><span style="position:absolute;left:-9999px">Buscar</span><input id="pcQ" type="search" autocomplete="off" placeholder="¿QUÉ QUIERES ESCUCHAR?"></label>
+  <label class="pc-srch" id="pcSrchL"><span style="color:#c4561a;display:grid">${PCI.search}</span><span style="position:absolute;left:-9999px">Buscar</span><input id="pcQ" type="search" autocomplete="off" placeholder="CANCIÓN, ARTISTA O UN TROZO DE LA LETRA"></label>
   <div class="pc-clock"><span class="pc-dot" id="pcClock" style="font-size:15px"></span><button class="pc-ib" id="pcDjTop" aria-label="Claude DJ">${PCI.dj}</button><button class="pc-ib" id="pcGear" aria-label="Ajustes">${PCI.gear}</button></div>
 </header>
 <nav class="pc-panel pc-lib" aria-label="Tu biblioteca">
@@ -5001,7 +5148,7 @@ function pcBuild(){const root=pcE('pc');root.innerHTML=`
   const on=(id,ev,f)=>pcE(id).addEventListener(ev,f);
   on('pcHome','click',()=>pcGo({v:'home'}));on('pcBack','click',pcBackNav);on('pcFwd','click',pcFwdNav);
   let qt;on('pcQ','input',e=>{clearTimeout(qt);qt=setTimeout(()=>{PC.q=e.target.value;if(PC.view.v!=='search')pcGo({v:'search'});else pcRenderMain(true);},150);});
-  on('pcQ','focus',()=>{if(PC.view.v!=='search')pcGo({v:'search'});});
+  on('pcQ','focus',()=>{setTimeout(()=>{try{FZ.get();}catch{}},60);if(PC.view.v!=='search')pcGo({v:'search'});});
   on('pcGear','click',()=>{LS.set('pcStart',0);pcOff();try{go('ajustes');}catch{}});
   on('pcDjTop','click',()=>pcGo({v:'dj'}));
   on('pcChips','click',e=>{const b=e.target.closest('[data-f]');if(b){PC.libF=PC.libF===b.dataset.f&&b.dataset.f!=='all'?'all':b.dataset.f;pcRenderLib();}});
@@ -5124,23 +5271,28 @@ function pcSearch(B){const q=norm(PC.q);
       '<div style="position:relative"><button class="pc-card" data-hp="'+i+'" style="width:100%">'+(f.q?'<span class="pc-cov" style="width:100%;aspect-ratio:1;display:grid;place-items:center;font-size:40px;background:#1c1d21">⌕</span>':pcCov(f.c,150,f.rd?'rd':'',(f.t||'?')[0]))+'<span class="pc-ell" style="display:block;font-weight:700;margin-top:6px">'+escH(f.t)+'</span><span class="pc-ell" style="display:block;color:var(--sub);font-size:13px">'+escH(f.s)+'</span></button><button data-hdel="'+i+'" aria-label="Quitar" style="position:absolute;top:6px;right:6px;width:28px;height:28px;border-radius:50%;border:0;background:#000a;color:#fff;cursor:pointer">✕</button></div>').join('')+'</div></div>';
     B.innerHTML=hh+'<div class="pc-sec" style="padding-top:'+(hist.length?'0':'76px')+'"><div class="pc-h2"><h2>EXPLORAR TODO</h2></div><div class="pc-tiles">'+[...PC.ST.map(s=>({k:s.key,t:s.full,bg:['#a8420a','#c4561a','#8a2a3a','#4a2a14','#9a2a5a','#6a5a14','#5a1a0a','#2a5a4a','#6a5a14'][PC.ST.indexOf(s)]||'#a8420a'})),{k:'all',t:'TODA TU MÚSICA',bg:'#5a3414'},{k:'dj',t:'CLAUDE DJ',bg:'#7a2a10'}].map(x=>
     '<button class="pc-tile" '+(x.k==='dj'?'data-gov="dj"':'data-open="'+escH(x.k)+'"')+' style="background:linear-gradient(135deg,'+x.bg+',#140a04 120%)"><span>'+escH(x.t)+'</span></button>').join('')+'</div></div>';return;}
-  PC.ix=PC.ix&&PC.ix.n===S.tracks.size?PC.ix:{n:S.tracks.size,m:new Map([...S.tracks.values()].map(t=>[t.id,norm([t.t,t.a,t.al].join(' '))]))};
-  const words=q.split(' ').filter(Boolean),hit=s=>words.every(w=>s.includes(w));const ids=[];for(const [id,s] of PC.ix.m){if(hit(s)){ids.push(id);if(ids.length>=500)break;}}
-  const ar=S.artists.filter(a=>hit(norm(a.name))).sort((a,b)=>b.ids.length-a.ids.length).slice(0,10),al=S.albums.filter(a=>hit(norm(a.title+' '+a.artist))).slice(0,10);
-  if(!ids.length&&!ar.length&&!al.length){B.innerHTML='<div class="pc-empty" style="padding-top:90px">NADA PARA «'+escH(PC.q.toUpperCase())+'». PRUEBA CON OTRA PALABRA.</div>';return;}
-  const sf=PC.sf||'todo',chips='<div style="display:flex;gap:8px;padding:76px 0 0">'+[['todo','TODO'],['canciones','CANCIONES'],['artistas','ARTISTAS'],['albumes','ÁLBUMES']].map(([k,n])=>'<button class="pc-chip'+(sf===k?' on':'')+'" data-sf="'+k+'">'+n+'</button>').join('')+'</div>';
+  const M=searchModel(PC.q),L=LYR.view(PC.q,M,qq=>{if(PC.on&&PC.view.v==='search'&&qq===PC.q)pcRenderMain(true);}),lyr=L?L.ids.filter(id=>S.tracks.has(id)):[],weak=!M.top||M.strength<.6,miss=LYR.missTxt(L),pend=!!(L&&L.pend);
+  let ids=M.tracks.map(t=>t.id);if(lyr.length&&weak)ids=[...lyr,...ids.filter(id=>!lyr.includes(id))];const ar=M.ars.slice(0,10),al=M.als.slice(0,10);
+  if(!ids.length&&!ar.length&&!al.length){B.innerHTML='<div class="pc-empty" style="padding-top:90px">'+escH(pend?'BUSCANDO TAMBIÉN POR LA LETRA…':miss?miss.toUpperCase():'NADA PARA «'+PC.q.toUpperCase()+'». PRUEBA CON OTRA PALABRA'+((S.cfg.apiKey||'').trim()?'.':' (CON TU CLAVE DE CLAUDE, EN AJUSTES, TAMBIÉN BUSCO POR LA LETRA).'))+'</div>';return;}
+  const sf=PC.sf||'todo',chips='<div style="display:flex;gap:8px;padding:76px 0 0;align-items:center;flex-wrap:wrap">'+[['todo','TODO'],['canciones','CANCIONES'],['artistas','ARTISTAS'],['albumes','ÁLBUMES']].map(([k,n])=>'<button class="pc-chip'+(sf===k?' on':'')+'" data-sf="'+k+'">'+n+'</button>').join('')+(pend?'<span class="pc-lyr pend">BUSCANDO TAMBIÉN POR LA LETRA…</span>':miss&&weak?'<span class="pc-lyr">'+escH(miss.toUpperCase())+'</span>':'')+'</div>';
   if(sf!=='todo'){B.innerHTML='<div class="pc-sec">'+chips+'</div>';const sec=document.createElement('div');sec.className='pc-sec';
     if(sf==='canciones'){B.append(pcTable(ids,'search'));return;}
-    sec.innerHTML=sf==='artistas'?pcShelf('ARTISTAS',S.artists.filter(a=>hit(norm(a.name))).slice(0,80).map(a=>({k:'ar:'+a.id,t:a.name,s:'Artista',c:a.cover,rd:1,ini:a.name[0]}))):pcShelf('ÁLBUMES',S.albums.filter(a=>hit(norm(a.title+' '+a.artist))).slice(0,80).map(a=>({k:'al:'+a.id,t:a.title,s:a.artist,c:a.cover,ini:a.title[0]})));B.append(sec);pcFillCovers&&pcFillCovers(sec);return;}
-  let top=ar[0]?{k:'ar:'+ar[0].id,t:ar[0].name,s:'ARTISTA',cov:pcCov(ar[0].cover,96,'rd',ar[0].name[0])}:al[0]?{k:'al:'+al[0].id,t:al[0].title,s:'ÁLBUM · '+al[0].artist,cov:pcCov(al[0].cover,96,'',al[0].title[0])}:null;
+    sec.innerHTML=sf==='artistas'?pcShelf('ARTISTAS',M.ars.slice(0,80).map(a=>({k:'ar:'+a.id,t:a.name,s:'Artista',c:a.cover,rd:1,ini:a.name[0]}))):pcShelf('ÁLBUMES',M.als.slice(0,80).map(a=>({k:'al:'+a.id,t:a.title,s:a.artist,c:a.cover,ini:a.title[0]})));B.append(sec);pcFillCovers&&pcFillCovers(sec);return;}
+  const tp=lyr.length&&weak?{k:'t',t:getTrack(lyr[0])}:M.top;let top=null;
+  if(tp&&tp.k==='ar')top={a:'data-open="ar:'+escH(tp.R.id)+'"',p:'data-play="ar:'+escH(tp.R.id)+'"',t:tp.R.name,s:'ARTISTA',cov:pcCov(tp.R.cover,96,'rd',tp.R.name[0])};
+  else if(tp&&tp.k==='al')top={a:'data-open="al:'+escH(tp.A.id)+'"',p:'data-play="al:'+escH(tp.A.id)+'"',t:tp.A.title,s:'ÁLBUM · '+tp.A.artist,cov:pcCov(tp.A.cover,96,'',tp.A.title[0])};
+  else if(tp&&tp.k==='t'&&tp.t)top={a:'data-ptid="'+escH(tp.t.id)+'"',p:'data-ptid="'+escH(tp.t.id)+'"',t:tp.t.t||'Sin título',s:'CANCIÓN · '+(tp.t.a||''),cov:pcCov(tp.t.c,96,'',(tp.t.t||'?')[0])};
   let h='<div class="pc-sec">'+chips+'</div><div class="pc-sec" style="padding-top:12px;display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:24px">';
-  if(top)h+='<div><div class="pc-h2" style="margin-top:0"><h2>MEJOR RESULTADO</h2></div><button class="pc-top1" data-open="'+escH(top.k)+'" style="width:100%">'+top.cov+'<span class="pc-dot pc-glow pc-ell" style="font-size:30px">'+escH(String(top.t).toUpperCase())+'</span><span style="color:var(--sub);letter-spacing:.12em;font-size:13px">'+escH(top.s)+'</span><span class="pc-pl" data-play="'+escH(top.k)+'" role="button" aria-label="Reproducir" style="position:absolute;right:20px;bottom:20px;width:48px;height:48px">'+PCI.play+'</span></button></div>';
-  h+='<div><div class="pc-h2" style="margin-top:0"><h2>CANCIONES</h2></div><div id="pcSsongs"></div></div></div>';
+  if(top)h+='<div><div class="pc-h2" style="margin-top:0"><h2>MEJOR RESULTADO</h2></div><button class="pc-top1" '+top.a+' style="width:100%">'+top.cov+'<span class="pc-dot pc-glow pc-ell" style="font-size:'+(String(top.t).length>14?22:30)+'px;max-width:100%;box-sizing:border-box;padding-right:64px">'+escH(String(top.t).toUpperCase())+'</span><span class="pc-ell" style="color:var(--sub);letter-spacing:.12em;font-size:13px;max-width:100%;box-sizing:border-box;padding-right:64px">'+escH(top.s)+'</span><span class="pc-pl" '+top.p+' role="button" aria-label="Reproducir" style="position:absolute;right:20px;bottom:20px;width:48px;height:48px">'+PCI.play+'</span></button></div>';
+  h+='<div'+(top?'':' style="grid-column:1/-1"')+'><div class="pc-h2" style="margin-top:0"><h2>CANCIONES</h2></div><div id="pcSsongs"></div></div></div>';
   B.innerHTML=h;const ss=pcE('pcSsongs');if(ss){const t=pcTable(ids.slice(0,4),'search4',false,true);t.style.padding='0';t.classList.add('cmp');ss.append(t);PC.lists.search4=ids;}
+  const extra=weak?[]:lyr.filter(id=>!ids.slice(0,4).includes(id));
+  if(extra.length||(miss&&!weak)){const d=document.createElement('div');d.className='pc-sec';d.innerHTML=extra.length?'<div class="pc-h2"><h2>QUIZÁS BUSCAS</h2></div>':'<div class="pc-lyr">'+escH(miss.toUpperCase())+'</div>';
+    if(extra.length){const t=pcTable(extra.slice(0,5),'searchL',false,true);t.style.padding='0';t.classList.add('cmp');d.append(t);}B.append(d);}
   const sec=document.createElement('div');sec.className='pc-sec';let s2='';
   if(ar.length)s2+=pcShelf('ARTISTAS',ar.map(a=>({k:'ar:'+a.id,t:a.name,s:'Artista',c:a.cover,rd:1,ini:a.name[0]})));
   if(al.length)s2+=pcShelf('ÁLBUMES',al.map(a=>({k:'al:'+a.id,t:a.title,s:a.artist,c:a.cover,ini:a.title[0]})));
-  if(ids.length>4)s2+='<div class="pc-h2"><h2>TODAS LAS CANCIONES · '+ids.length+(ids.length>=500?'+':'')+'</h2></div>';sec.innerHTML=s2;B.append(sec);if(ids.length>4)B.append(pcTable(ids,'search'));}
+  if(ids.length>4)s2+='<div class="pc-h2"><h2>TODAS LAS CANCIONES · '+ids.length+(ids.length>=600?'+':'')+'</h2></div>';sec.innerHTML=s2;B.append(sec);if(ids.length>4)B.append(pcTable(ids,'search'));}
 
 /* DJ */
 function pcDj(B){const ok=!!(S.cfg.apiKey||'').trim();pcE('pcMtitle').textContent='CLAUDE DJ';
@@ -5222,6 +5374,7 @@ function pcNewList(){const nm=(prompt('Nombre de la nueva lista')||'').trim();if
 
 /* clics */
 function pcClick(e){const t=e.target;let b;
+  if((b=t.closest('[data-ptid]'))){e.stopPropagation();const id=b.dataset.ptid;SH.add({k:'t',id});playRadioFrom(id);return;} // mejor resultado: una canción
   if((b=t.closest('[data-play]'))){e.stopPropagation();pcPlay(b.dataset.play,false);return;}
   if((b=t.closest('[data-shufplay]'))){pcPlay(b.dataset.shufplay,true);return;}
   if((b=t.closest('[data-like]'))){pcLike(b.dataset.like);return;}
