@@ -633,10 +633,10 @@ const SY={lists:{},likes:{},pending:new Set(LS.get('syPend',[])||[]),lastPull:0,
     else if(kind==='cfg'&&rem){const lr=S.cfg.rules||{},rr=rem.rules||{};if((rem.up||0)>(S.cfg.up||0))S.cfg=Object.assign(S.cfg,rem);
       const out={};for(const k of new Set([...Object.keys(lr),...Object.keys(rr)])){const a=lr[k],b=rr[k];out[k]=!a?b:!b?a:((b.at||0)>(a.at||0)?b:a);}S.cfg.rules=out;}},
   async pullAll(){if(!AUTH.ok())return;this.lastPull=Date.now();const mt=LS.get('adMT',{})||{};
-    const [pl,lk,aj,st]=await Promise.all(['listas.json','megusta.json','ajustes.json','estado.json'].map(n=>{const f=AD.ids&&AD.ids[n],m=f&&f.modifiedTime;
+    const [pl,lk,aj,st,ro]=await Promise.all(['listas.json','megusta.json','ajustes.json','estado.json','rotacion.json'].map(n=>{const f=AD.ids&&AD.ids[n],m=f&&f.modifiedTime;
       if(m&&n!=='estado.json'&&mt[n]===m&&this.local)return null;return AD.read(n).then(x=>{if(m&&x)mt[n]=m;return x;}).catch(()=>null);}));
     LS.set('adMT',mt);
-    if(pl)this.merge('lists',pl.lists);if(lk)this.merge('likes',lk.ids);if(aj)this.merge('cfg',aj);if(st)S.remoteState=st;
+    if(pl)this.merge('lists',pl.lists);if(lk)this.merge('likes',lk.ids);if(aj)this.merge('cfg',aj);if(st)S.remoteState=st;if(ro)try{ROTS.merge(ro);}catch{}
     this.apply();this.saveLocal();renderSoon();DL.sync();for(const k of [...this.pending])this.pushNow(k);},
   push(kind){this.saveLocal();this.apply();clearTimeout(this['t_'+kind]);this['t_'+kind]=setTimeout(()=>this.pushNow(kind),1500);},
   savePend(){LS.set('syPend',[...this.pending]);},
@@ -799,7 +799,7 @@ const DL={busy:false,left:0,
     if(!on&&i>=0){S.pins.splice(i,1);const keep=this.want();for(const id of collIds(key))if(!keep.has(id)&&S.dl.has(id)){try{await IDB.del('audio',id);S.dl.delete(id);}catch{}}}
     LS.set('pins',S.pins);renderSoon();if(on){toast(AUTH.ok()?'Descargando en este aparato':'Se descargará al reconectar con Google');this.sync();}},
   async clearAll(){for(const id of [...S.dl]){try{await IDB.del('audio',id);S.dl.delete(id);}catch{}}S.pins=[];LS.set('pins',S.pins);renderSoon();}};
-addEventListener('online',()=>{DL.sync();renderSoon();});
+addEventListener('online',()=>{DL.sync();renderSoon();setTimeout(()=>{try{refreshOffQueue();}catch{}},2500);});
 addEventListener('offline',()=>renderSoon());
 
 /* ===================== por dónde ibas y escuchas ===================== */
@@ -882,9 +882,20 @@ const isOffline=()=>!navigator.onLine||!!prefs.offline; // sin cobertura o «mod
 /* La primera de una emisora, mejor una que ya esté en el aparato: arranca al instante. Sin red o sin Google, primero todo lo guardado */
 /* Solo sin red o sin Google: entonces primero lo que ya está en el aparato (en el orden de la programación, que ya aparta lo que acaba de sonar).
    Con red no se toca nada: si no, la emisora acababa empezando siempre por las mismas (las que ya se habían guardado) */
-function cachedFirst(q,at=0){if(netOK()||!q.length||at>=q.length)return q;const head=q.slice(0,at),rest=q.slice(at);return head.concat(rest.filter(playable),rest.filter(id=>!playable(id)));}
+function cachedFirst(q,at=0){if(netOK()||!q.length||at>=q.length)return q;const head=q.slice(0,at),rest=q.slice(at);P.offQ=Date.now();return head.concat(rest.filter(playable),rest.filter(id=>!playable(id)));}
 /* cola de una emisora: la programación de siempre; sin red o sin Google, primero una programación hecha solo con las suyas que ya están en el aparato */
-function stationQueue(src,ids){const q=radioOrder(src,ids);if(netOK())return q;const pl=ids.filter(playable);if(!pl.length)return q;return radioOrder(src,pl).concat(q.filter(id=>!playable(id)));}
+/* sin Google o sin cobertura: primero lo que ya está en el aparato, cada canción UNA sola vez (antes la emisora daba 40 vueltas a las 6-7 guardadas
+   y por eso sonaban siempre las mismas), detrás la emisora entera; y en cuanto vuelve el acceso, el resto de la cola se rehace (refreshOffQueue) */
+function stationQueue(src,ids){const q=radioOrder(src,ids);if(netOK())return q;const pl=ids.filter(playable);if(!pl.length)return q;
+  const seen=new Set(),head=[];for(const id of radioOrder(src,pl))if(!seen.has(id)){seen.add(id);head.push(id);}
+  P.offQ=Date.now();return head.concat(q.filter(id=>!seen.has(id)));}
+/* vuelve Google (o la cobertura): lo que quedaba de la cola, hecho sin red, se cambia por la emisora entera, sin repetir lo que ya ha sonado */
+function refreshOffQueue(){if(!P.offQ||!netOK()||S.ctrl||!P.current)return;if(AE.xf){setTimeout(refreshOffQueue,6000);return;}P.offQ=0;
+  const src=P.src||'',done=P.q.slice(0,P.qi+1),seen=new Set(done);let rest=null;
+  if(/^(rad:|likes$)/.test(src))rest=[...new Set(radioOrder(src,collIds(src),done).filter(id=>!seen.has(id)))];
+  else if(src==='all')rest=shuffleArr(collIds('all').filter(id=>!seen.has(id)));
+  else if(src==='radio'&&P.radioSeed)rest=similarTo(P.radioSeed,30,seen,P.radioHint);
+  if(rest&&rest.length){P.q=done.concat(rest);clog('vuelve el acceso: la cola sigue con '+(src==='radio'?'la radio':'la emisora')+' entera');try{saveState();}catch{}renderSoon();}}
 
 /* Streaming: la canción empieza a sonar en cuanto llegan los primeros trozos, a través del service worker (sw.js),
    que pide los trozos a Drive con el acceso en la cabecera (nunca en la dirección) y la guarda entera al acabar */
@@ -944,16 +955,19 @@ const P={q:[],orig:null,qi:-1,shuffle:false,repeat:'off',src:'',
     if(S.ctrl)return remoteCmd({op:'play',ids:ids.slice(0,150),start:Math.max(0,Math.min(start,149)),src,sh:o.shuffle});
     if(o.shuffle!==undefined)this.shuffle=o.shuffle;try{noteCtx(src,ids,start);}catch{}
     if(start<0||start>=ids.length)start=this.shuffle?Math.floor(Math.random()*ids.length):0;
-    this.orig=ids.slice();this.src=src;
-    if(this.shuffle&&/^(rad:|likes$)/.test(src)&&typeof radioOrder==='function'){this.q=stationQueue(src,ids);await this.load(0);}
+    this.orig=ids.slice();this.src=src;this.offQ=0;
+    if(this.shuffle&&/^(rad:|likes$)/.test(src)&&typeof radioOrder==='function'){this.offQ=0;this.q=stationQueue(src,ids);if(this.offQ&&navigator.onLine&&!prefs.offline&&!document.body.classList.contains('carmode'))toast('Sin acceso a Google ahora: suena lo que ya tienes en este aparato y, al reconectar, la emisora entera',5000);await this.load(0);}
     else if(this.shuffle){const first=ids[start];this.q=[first,...shuffleArr(ids.filter((_,i)=>i!==start))];if(o.anyFirst||src==='all')this.q=cachedFirst(this.q);await this.load(0);}
     else{this.q=ids.slice();await this.load(start);}},
   async load(i,{autoplay=true,pos=0,noStream=false}={}){endListen();if(AE.xf)cancelXf();
     this.qi=i;const lt=this.lt=(this.lt||0)+1;const t=this.current;if(!t)return;this.loadAt=Date.now();this.loading=lt;this.loadAuto=autoplay;
     if(!AE.el.paused&&!AE.el.ended){this.selfPause=performance.now();AE.el.pause();} // la de antes se calla ya (antes seguía sonando mientras llegaba la nueva y parecía colgado)
     onTrackChange();let url;const car=document.body.classList.contains('carmode');STREAM.busy=null;
-    try{url=await srcFor(t,{wait:!car,noStream:noStream||this.noStreamFor===t.id});}catch(e){if(this.lt!==lt)return;this.loading=0;
-      if(['offline','no_token','auth','net','timeout'].includes(e.code)&&this.jumpPlayable(i,lt,{autoplay}))return; // sin red o sin Google: otra que ya esté en el aparato
+    // sin acceso a Google: si hay algo guardado en el aparato, suena eso ya (antes el móvil se quedaba hasta 2 minutos callado esperando un toque)
+    try{url=await srcFor(t,{wait:!car&&(AUTH.ok()||!(AC.ids.size||S.dl.size)),noStream:noStream||this.noStreamFor===t.id});}catch(e){if(this.lt!==lt)return;this.loading=0;
+      if(['offline','no_token','auth','net','timeout'].includes(e.code)&&this.jumpPlayable(i,lt,{autoplay})){ // sin red o sin Google: otra que ya esté en el aparato
+        if(!car&&(e.code==='no_token'||e.code==='auth')&&navigator.onLine&&Date.now()-(this.noAccT||0)>5*60e3){this.noAccT=Date.now();toast('Sin acceso a Google: suena lo guardado en este aparato. Toca la pantalla para reconectar',5000);try{AUTH.refresh();}catch{}}
+        return;}
       AE.errs++;clog('no carga «'+(t.t||'')+'» ('+(e.code||e.message||'?')+')');const noAcc=e.code==='no_token'||e.code==='auth';
       if(car){ // en el coche no se rinde: se renueva el acceso por detrás (o se espera a la cobertura) y se vuelve a intentar solo
         try{CAR.say(noAcc?'CONECTANDO CON GOOGLE…':!navigator.onLine?'SIN COBERTURA · ESPERANDO':'REINTENTANDO…',5000);}catch{}
@@ -972,10 +986,14 @@ const P={q:[],orig:null,qi:-1,shuffle:false,repeat:'off',src:'',
     startListen(t);renderPlayer();saveState();if(autoplay)await this.resume();},
   /* la que tocaba no se puede bajar ahora: se adelanta la primera guardada de la cola (la otra no se pierde, se queda más adelante) */
   jumpPlayable(i,lt,o={}){let j=-1;for(let k=i+1;k<Math.min(this.q.length,i+400);k++)if(playable(this.q[k])){j=k;break;}
-    if(j<0){const src=this.src||'',pool=/^(rad:|likes|all|pl:|al:|ar:)/.test(src)?collIds(src):[...AC.ids].filter(id=>S.tracks.has(id)),recent=new Set(this.q.slice(Math.max(0,i-80),i));
-      const c=shuffleArr(pool.filter(id=>playable(id)&&!recent.has(id)&&id!==this.q[i])).sort((a,b)=>(HIST[a]||0)-(HIST[b]||0));if(!c.length)return false; // la guardada que lleve más tiempo sin sonar
+    if(j<0){const src=this.src||'',recent=new Set(this.q.slice(Math.max(0,i-80),i)),ok=id=>S.tracks.has(id)&&playable(id)&&!recent.has(id)&&id!==this.q[i];
+      let c=/^(rad:|likes|all|pl:|al:|ar:)/.test(src)?shuffleArr(collIds(src).filter(id=>ok(id)&&histW(id)>=.1)).sort((a,b)=>(HIST[a]||0)-(HIST[b]||0)):[]; // de aquí, la que más tiempo lleve sin sonar
+      if(!c.length){const ref=getTrack(this.q[i])||this.current,rv=ref?vibeOf(ref):new Set(),near=id=>{const t=getTrack(id);if(!t)return 0;if(ref&&t.arId===ref.arId)return 3;let n=0;for(const k of vibeOf(t))if(rv.has(k))n++;return n;};
+        const all=[...new Set([...AC.ids,...S.dl])].filter(ok),fresh=all.filter(id=>histW(id)>=.1);
+        c=shuffleArr(fresh.length?fresh:all).map(id=>[id,near(id)]).sort((a,b)=>b[1]-a[1]||(HIST[a[0]]||0)-(HIST[b[0]]||0)).map(x=>x[0]);} // de la emisora ya ha sonado todo lo guardado: otra guardada parecida
+      if(!c.length)return false;
       this.q.splice(i+1,0,c[Math.floor(Math.random()*Math.min(4,c.length))]);j=i+1;}
-    [this.q[i],this.q[j]]=[this.q[j],this.q[i]];setTimeout(()=>{if(this.lt===lt)this.load(i,o);},0);return true;},
+    [this.q[i],this.q[j]]=[this.q[j],this.q[i]];this.offQ=this.offQ||Date.now();setTimeout(()=>{if(this.lt===lt)this.load(i,o);},0);return true;},
   async resume(){if(S.ctrl)return remoteCmd({op:'play1'});if(this.loading&&this.loading===this.lt){this.loadAuto=true;return;}if(!this.current)return this.toggle();await AE.resume();
     try{await AE.el.play();}catch(e){if(e&&e.name==='NotAllowedError'){if(document.body.classList.contains('carmode')){try{CAR.say('TOCA LA PANTALLA PARA EMPEZAR',7000);}catch{}}else toast('Toca ▶ para empezar');}else if(e&&e.name!=='AbortError'){console.warn(e);}}},
   pause(){if(S.ctrl)return remoteCmd({op:'pause'});P.selfPause=performance.now();P.pausedAt=Date.now();if(P.loading)P.loadAuto=false;AE.decks.forEach(d=>d.pause());},
@@ -1014,7 +1032,7 @@ function similarTo(t,n,ex,hint){if(!t||t.test||!S.tracks.size)return[];const mat
   const score=x=>{const xv=vibeOf(x);let sh=0;for(const k of tv)if(xv.has(k))sh+=k[1]===':'?.5:1;
     if(rfb.down.has(x.id)||(!rfb.up.has(x.id)&&!passLearned(x,rlr)))return -99;const xl=langOf(x),xd=dateOf(x),dy=td!=null&&xd!=null?Math.abs(td-xd):null;
     return (x.arId===t.arId?2.4:0)+(mates.has(x.id)?2.5:0)+sh*3.2+(tv.size&&xv.size&&!sh?-4:0)+(tg&&x.g&&norm(x.g)===tg?2:0)+(dec!=null&&x.y&&Math.floor(parseInt(x.y,10)/10)===dec?1:0)
-      +(tl&&xl?(tl===xl?1.6:-2.2):0)+(dy==null?0:dy<2?1.3:dy<5?.6:dy>12?-1:0)+Math.log(tasteW(x.id))*2.2+(rfb.up.has(x.id)?3:0)+Math.random()*1.4;};
+      +(tl&&xl?(tl===xl?1.6:-2.2):0)+(dy==null?0:dy<2?1.3:dy<5?.6:dy>12?-1:0)+Math.log(tasteW(x.id))*2.2+(rfb.up.has(x.id)?3:0)+Math.log(histW(x.id))*1.6+Math.random()*1.4;};
   // solo lo que de verdad se parece (mismo rollo, artista o género); lo demás únicamente si no hay casi nada
   const rel=x=>{if(x.arId===t.arId||mates.has(x.id))return true;if(tg&&x.g&&norm(x.g)===tg)return true;const xv=vibeOf(x);let st=0;for(const k of tv)if(xv.has(k)){if(k[1]!==':')return true;if(++st>=2)return true;}return!tv.size&&!tg;};
   const every=[...S.tracks.values()].filter(x=>!x.test&&x.id!==t.id),goodAll=every.filter(rel),pool=(goodAll.length>=8?goodAll:every).filter(x=>!ex.has(x.id));
@@ -1575,7 +1593,7 @@ function viewDownloads(v){const info=h('div',{class:'note'},'Calculando espacio�
     h('button',{class:'pbtn ghost','data-act':'pin','data-k':k},'Quitar'))))));
   v.append(h('div',{class:'sec'},secH('Canciones descargadas'),trackList(collIds('dl'),'dl',{empty:'Todavía no hay nada descargado en este aparato.'})));}
 ACT.offTog=()=>setOffline(!prefs.offline);
-function setOffline(on){prefs.offline=!!on;savePrefs();toast(on?'Modo sin conexión: solo suena lo descargado':'Modo sin conexión desactivado');renderSoon();try{if(PC.on)pcRenderMain(true);}catch{}}
+function setOffline(on){prefs.offline=!!on;savePrefs();toast(on?'Modo sin conexión: solo suena lo descargado':'Modo sin conexión desactivado');renderSoon();try{if(PC.on)pcRenderMain(true);}catch{}if(!on)setTimeout(()=>{try{refreshOffQueue();}catch{}},300);}
 addEventListener('online',()=>{renderSoon();try{if(PC.on)pcRenderMain(true);}catch{}});addEventListener('offline',()=>{renderSoon();try{if(PC.on)pcRenderMain(true);}catch{}});
 ACT.dlClear=()=>confirmSheet('Borrar descargas','Las canciones siguen en tu nube; solo se quitan de este aparato.','Borrar',()=>DL.clearAll());
 function renderDlStatus(){const el=$('#dlStatus');if(el)el.textContent=DL.busy?'Descargando… quedan '+DL.left:'';}
@@ -2198,7 +2216,7 @@ function renderSync(){const box=$('#syncBox');if(!box)return;box.textContent='';
 
 /* al conectar con Google */
 let firstAuth=true;
-async function onAuth(){renderAll();const was=firstAuth;firstAuth=false;STREAM.send();
+async function onAuth(){renderAll();const was=firstAuth;firstAuth=false;STREAM.send();try{refreshOffQueue();}catch{}
   if(!S.email){try{const j=await gjson('/about',{fields:'user(emailAddress)'});S.email=j.user.emailAddress;LS.set('email',S.email);}catch{}}
   try{await AD.list();}catch{}
   await Promise.all([SY.pullAll().catch(()=>{}),LIB.pull().catch(()=>{}),loadStats(),ARTS.pull()]);
@@ -2208,6 +2226,9 @@ async function onAuth(){renderAll();const was=firstAuth;firstAuth=false;STREAM.s
   DL.sync();if(S.stats)pushStats();renderAll();if(was)setTimeout(()=>{try{REV.all();}catch{}},60000);}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&AUTH.ok()&&Date.now()-SY.lastPull>60e3){SY.lastPull=Date.now();AD.list().catch(()=>{}).then(()=>{SY.pullAll().catch(()=>{});LIB.pull().catch(()=>{});});
   if(Date.now()-SYNC.last>30*60e3&&LIB.idx)setTimeout(()=>SYNC.quick(),5000);}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden||S.ctrl||document.body.classList.contains('carmode')||!LS.get('authed',false)||!navigator.onLine)return;
+  const left=AUTH.ok()?AUTH.exp-Date.now():0,idle=!P.current||(AE.el.paused&&!S.loading);if(left>15*60e3||!idle||AUTH.iframeOK())return;
+  setTimeout(async()=>{try{await AUTH._rf;}catch{}if(!document.hidden&&(!P.current||AE.el.paused)&&!(AUTH.ok()&&AUTH.exp-Date.now()>15*60e3))AUTH.refresh({boot:true,min:15*60e3});},400);});
 window.gisReady=()=>{AUTH.init();};
 
 /* ===================== arranque ===================== */
@@ -2258,7 +2279,7 @@ async function boot(){const carFirst=FORCE==='car'||location.hash==='#coche';con
   await DL.init();renderAll();if(AUTH.ok())onAuth();
   clog('abre '+(FORCE||location.hash||'app')+' · sonar solo: '+AUTH.autoplay()+' · '+(navigator.onLine?'con red':'sin red')+' · acceso '+(AUTH.ok()?Math.round((AUTH.exp-Date.now())/60e3)+' min':'caducado'));
   if(LS.get('authed',false)&&(window.__ifrFirst||!AUTH.ok()||AUTH.exp-Date.now()<15*60e3))AUTH.boot=AUTH.refresh({boot:true,min:15*60e3});
-  carAutostart();
+  carAutostart();if(!document.body.classList.contains('carmode')&&!P.current&&!S.ctrl)try{resumeLocal();}catch{} // tras renovar Google en el móvil: la misma canción, en pausa
   if(!carFirst){if(!LS.get('authed',false))loadGIS();else setTimeout(loadGIS,8000);} // Google Identity solo hace falta para la ventana de entrar (en el coche no se usa: todo sin ventanas)
   if(S.firstRun&&!SIM&&!DEMO&&!FORCE)setTimeout(firstRunSheet,700);if(SIM)simInit();if(DEMO)demoLib();if(new URLSearchParams(location.search).has('medir'))medir();
   if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>{STREAM.send();setTimeout(()=>r.update().catch(()=>{}),carFirst?30000:3000);}).catch(()=>{});}
@@ -4502,7 +4523,7 @@ const KIND_RE={
 };
 /* emisoras del coche: se reparten las canciones por artista (y por género si el archivo lo trae) */
 const RADIO_RE={
-  fito:/\bfito\b|fitipaldis|platero/,
+  fito:/\bfito\b(?!\s*paez)|fitipaldis|platero/, // Fito Páez es otro (argentino): no entra
   hit:/dua lipa|taylor swift|ed sheeran|the weeknd|harry styles|bruno mars|coldplay|imagine dragons|maroon 5|katy perry|lady gaga|ariana|billie eilish|olivia rodrigo|sabrina carpenter|miley|rihanna|beyonce|justin bieber|charlie puth|shawn mendes|lewis capaldi|sam smith|\badele\b|doja cat|\blizzo\b|chappell roan|benson boone|teddy swims|tate mcrae|\bsia\b|ava max|ellie goulding|zara larsson|post malone|marshmello|alan walker|the chainsmokers|one ?republic|pitbull|bebe rexha|anne-marie|rita ora|jonas brothers|\blauv\b|khalid|halsey|\bp!?nk\b|selena gomez|demi lovato|camila cabello|meghan trainor|jason derulo|calvin harris|david guetta|avicii|\bkygo\b|tiesto|martin garrix|\bmeduza\b|lost frequencies|robin schulz|felix jaehn|jonas blue|purple disco machine|sophie and the giants|\bhugel\b|\balok\b|\banotr\b|fred again|jax jones|becky hill|\braye\b|myles smith|noah kahan|gracie abrams|lola young|alex warren|\bsombr\b|olivia dean|katseye|\brose\b|\bjennie\b|\blisa\b|\bblackpink\b|\bbts\b|\bjung ?kook\b|tones and i|calum scott|james arthur|kylie minogue|dua|\bcharli xcx\b|\btroye sivan\b|\bconan gray\b|\bglass animals\b|\bthe kid laroi\b|\bshaboozey\b|\bhozier\b|\bmark ambor\b|\bdjo\b|\bcyril\b|\bcalvin\b|\bsigala\b|\bclean bandit\b|\brudimental\b|\bmabel\b|\bdua lipa\b|\bjess glynne\b|\bkesha\b|\bflo rida\b|\bowl city\b|\bfoster the people\b|\bportugal\. the man\b|\bweeknd\b|\bsza\b|\bmiguel\b|\bmaneskin\b|\bloreen\b|\bmans zelmerlow\b|\bduncan laurence\b|\bnathan evans\b|\bariana grande\b|\btaylor\b-x|\bstromae\b|\bmika\b|\bsean paul\b|\bdaddy\b-x|\bimanbek\b|\bsaint jhn\b|\bina wroldsen\b|\btiesto\b|\bkungs\b|\bbob sinclar\b|\bklangkarussell\b/,
   hitEs:/aitana|lola indigo|ana mena|shakira|karol g|sebastian yatra|abraham mateo|ana guerra|\bmaluma\b|enrique iglesias|ricky martin|\bbelinda\b|\bchanel\b|blanca paloma|\bmalu\b-x|\bcarlos baute\b|\bmarta santos\b|\bvicco\b|\bede\b|\bmelody\b|\bnebulossa\b|\brosa linn\b|\bomar montes\b-x|\bmanuel turizo\b|\bcamilo\b|\bmorat\b|\breik\b|\bcnco\b|\bprince royce\b|\bnatti natasha\b|\bbecky g\b/,
   regg:/bad bunny|\banuel\b|myke towers|\bfeid\b|\brauw\b|\bozuna\b|\bbalvin\b|daddy yankee|\bmaluma\b|nicky jam|\bwisin\b|\byandel\b|don omar|farruko|\bsech\b|bryant myers|nengo flow|cosculluela|tego calderon|\bplan b\b|\bzion\b|\blennox\b|\blunay\b|\bdalex\b|justin quiles|ryan castro|\bblessd\b|jhay ?cortez|\bjhayco\b|\bmora\b|arcangel|de la ghetto|karol g|young miko|natti natasha|becky g|chencho|\bkevvo\b|alvaro diaz|jay wheeler|lenny tavarez|\brvfv\b|la pantera|\bquevedo\b|omar montes|\bsaiko\b|bad gyal|\bptazeta\b|\bcris mj\b|\bclarent\b|\bboza\b|\bdei v\b|jere klein|luar la l|\bel alfa\b|rafa pabon|\btainy\b|sky rompiendo|ovy on the drums|calle 13|ivy queen|hector el father|tito el bambino|\bjowell\b|alexis y fido|nio garcia|casper magico|\bdarell\b|\bbrray\b|miky woodz|omy de oro|chris jedi|gaby music|dj nelson|luny tunes|\bnoriel\b|mike bahia|\blyanno\b|kevin roldan|piso 21|gente de zona|\bel chombo\b|j alvarez|kendo kaponi|\byovngchimi\b|\bpaopao\b|\bdfzm\b|\bmyke\b/,
@@ -4558,8 +4579,18 @@ let tasteT=0;function noteTaste(t,secs){if(!t||t.test)return;const full=secs>=60
 function tasteW(id){const p=TASTE.p[id]||0,k=TASTE.s[id]||0;let w=1+Math.min(p,12)*.025;if(k>p)w*=Math.max(.25,1-.2*(k-p));if(S.likes[id])w*=1.3;return w;}
 /* lo que ha sonado y cuándo (en este aparato): una canción que acaba de sonar tarda días en volver, como en una radio de verdad */
 const HIST=(()=>{try{const o=JSON.parse(localStorage.getItem('gu_hist')||'null');return o&&typeof o==='object'?o:{};}catch{return{};}})();
-function noteHist(id){if(!id)return;HIST[id]=Date.now();const ks=Object.keys(HIST);if(ks.length>4000)ks.sort((a,b)=>HIST[a]-HIST[b]).slice(0,ks.length-3500).forEach(k=>delete HIST[k]);
-  clearTimeout(noteHist.t);noteHist.t=setTimeout(()=>{try{localStorage.setItem('gu_hist',JSON.stringify(HIST));}catch{}},3000);}
+function noteHist(id){if(!id)return;HIST[id]=Date.now();const ks=Object.keys(HIST);if(ks.length>6000)ks.sort((a,b)=>HIST[a]-HIST[b]).slice(0,ks.length-5000).forEach(k=>delete HIST[k]);
+  clearTimeout(noteHist.t);noteHist.t=setTimeout(()=>{try{localStorage.setItem('gu_hist',JSON.stringify(HIST));}catch{}},3000);ROTS.soon();}
+/* lo que ha sonado, compartido entre el coche, el móvil y el ordenador (rotacion.json, en la zona privada de la app en tu Drive):
+   así el móvil no te repite lo que ya oíste ayer en el coche. Se sube como mucho cada 10 minutos y al dejar la app */
+const ROTS={dirty:0,last:0,t:0,
+  merge(x){if(!x||!x.h)return 0;let n=0;for(const [id,m] of Object.entries(x.h)){const ts=(+m||0)*60000;if(ts&&!(HIST[id]>=ts)){HIST[id]=ts;n++;}}
+    if(n){try{localStorage.setItem('gu_hist',JSON.stringify(HIST));}catch{}clog('lo sonado en tus otros aparatos: '+n+' canciones');}return n;},
+  pack(){const lim=Date.now()-30*864e5,h={};for(const [id,t] of Object.entries(HIST).filter(([,t])=>t>lim).sort((a,b)=>b[1]-a[1]).slice(0,5000))h[id]=Math.round(t/60000);return{v:1,at:Date.now(),h};},
+  soon(){this.dirty++;clearTimeout(this.t);this.t=setTimeout(()=>this.push(),Math.max(30e3,10*60e3-(Date.now()-this.last)));},
+  async push(){clearTimeout(this.t);if(!this.dirty||!AUTH.ok()||S.ctrl||this.busy)return;this.busy=true;const d=this.dirty;
+    try{const rem=await AD.read('rotacion.json').catch(()=>null);this.merge(rem);await AD.write('rotacion.json',this.pack());this.dirty=Math.max(0,this.dirty-d);this.last=Date.now();}catch{}finally{this.busy=false;}}};
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&ROTS.dirty)ROTS.push();});
 function histW(id){const ts=HIST[id];if(!ts)return 1;const h=(Date.now()-ts)/3600e3;return h<3?.01:h<12?.03:h<24?.1:h<48?.25:h<96?.5:h<168?.75:1;}
 /* programación de emisora: como una radio de verdad. Lo nuevo suena más (en HIT FM mucho más), nunca el mismo artista seguido
    y una canción no se repite hasta que han pasado bastantes. */
@@ -4571,14 +4602,19 @@ function radioOrder(key,ids,avoid){ids=[...new Set(ids)].filter(id=>S.tracks.get
   /* peso de cada canción: lo nuevo algo más, lo que acaba de sonar mucho menos (días), los artistas con muchísimas canciones repartidos
      (que nadie acapare la emisora) y tus votos: ▲ suma a la canción y a su artista; un ▼ suelto ya le quita peso a ese artista aquí */
   const K=Math.max(8,Math.round(N/30)),fb=fbOf(key),LR=learned(key),upTg=new Set(Object.entries(LR.up.tg||{}).filter(([g,n])=>n>=2&&!(LR.dn.tg||{})[g]).map(([g])=>g)); // estilos que te gustan aquí: suenan algo más
-  const w=new Float64Array(N);ord.forEach((i,r)=>{const q=r/N,id=ids[i],f=featOf(tr[i]);let x=(q<.15?prof[0]:q<.4?prof[1]:q<.75?prof[2]:prof[3])*tasteW(id)*histW(id)*Math.min(1,K/cnt.get(art[i]));
+  /* rotación de verdad: lo último que ha sonado (aquí o en tus otros aparatos) casi no vuelve hasta que haya sonado un cuarto de la emisora,
+     y pesa menos hasta la mitad; así no se repite lo de ayer aunque te guste (lo que votas ▲ vuelve antes) */
+  const hr=[];for(let i=0;i<N;i++){const ts=HIST[ids[i]];if(ts)hr.push([ts,i]);}hr.sort((a,b)=>b[0]-a[0]);const rk=new Float64Array(N).fill(1);
+  for(let r=0;r<hr.length&&r<N*.5;r++)rk[hr[r][1]]=r<N*.25?.02:.12;
+  const w=new Float64Array(N);ord.forEach((i,r)=>{const q=r/N,id=ids[i],f=featOf(tr[i]);let x=(q<.15?prof[0]:q<.4?prof[1]:q<.75?prof[2]:prof[3])*tasteW(id)*histW(id)*rk[i]*Math.min(1,K/cnt.get(art[i]));
     if(fb.up.has(id))x*=1.8;const u=LR.up.pa[f.pa]||0,dn=LR.dn.pa[f.pa]||0;if(u>dn)x*=Math.min(2.2,1+.35*(u-dn));else if(dn>u)x*=.35;if(upTg.size&&f.tg.some(g=>upTg.has(g)))x*=1.3;w[i]=x;});
   const L=Math.min(260,Math.max(N,40)),gapS=Math.min(N-1,Math.max(12,Math.floor(N*.55))),gapA=Math.min(4,nArt-1);
   const last=new Int32Array(N).fill(-1e6),lastA=new Map(),out=[];
   if(avoid){let k=-1;for(const id of [...avoid].slice(-gapS)){const i=ids.indexOf(id);if(i>=0)last[i]=k;k--;}}
-  for(let pos=0;pos<L;pos++){let tot=0;const ok=[];
-    for(let pass=0;pass<3&&!ok.length;pass++)for(let i=0;i<N;i++){if(pos-last[i]<=(pass===2?1:gapS))continue;if(pass===0&&pos-(lastA.get(art[i])??-1e6)<=gapA)continue;ok.push(i);}
-    for(const i of ok)tot+=w[i];let r=Math.random()*tot,pick=ok[ok.length-1];for(const i of ok){r-=w[i];if(r<=0){pick=i;break;}}
+  for(let pos=0;pos<L;pos++){let tot=0,ok=[];const ok0=[],ok1=[];let t0=0,t1=0;
+    for(let i=0;i<N;i++){if(pos-last[i]<=gapS)continue;ok1.push(i);t1+=w[i];if(pos-(lastA.get(art[i])??-1e6)>gapA){ok0.push(i);t0+=w[i];}}
+    // sin repetir artista seguido… salvo que eso obligue a poner lo que acaba de sonar (entonces manda no repetir canción)
+    if(ok0.length&&t0>=t1*.25){ok=ok0;tot=t0;}else if(ok1.length){ok=ok1;tot=t1;}else{for(let i=0;i<N;i++)if(pos-last[i]>1){ok.push(i);tot+=w[i];}if(!ok.length)for(let i=0;i<N;i++){ok.push(i);tot+=w[i];}}let r=Math.random()*tot,pick=ok[ok.length-1];for(const i of ok){r-=w[i];if(r<=0){pick=i;break;}}
     out.push(ids[pick]);last[pick]=pos;lastA.set(art[pick],pos);}
   return out;}
 /* quién firma la canción: la primera es la que manda; el resto (y los "feat." del título) son colaboraciones */
