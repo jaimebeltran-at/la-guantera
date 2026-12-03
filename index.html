@@ -18,7 +18,7 @@ window.gAuthURL=function(prompt,extra,frame){var st=Math.random().toString(36).s
   if(!frame){try{sessionStorage.setItem('lg.st',st);sessionStorage.setItem('lg.ret',JSON.stringify(ret));}catch(e){}
   try{localStorage.setItem('lg.oauth',JSON.stringify({st:st,ret:ret,at:Date.now()}));}catch(e){}} // por si el navegador vuelve en otra pestaña (sin la memoria de esta)
   var em=null;try{em=JSON.parse(localStorage.getItem('lg.email')||'null');}catch(e){}
-  var p=new URLSearchParams({client_id:GCFG.clientId,redirect_uri:location.origin+location.pathname.replace(/[^\/]*$/,''),response_type:'token',scope:GCFG.scope,include_granted_scopes:'true',state:st,hd:GCFG.hd});
+  var p=new URLSearchParams({client_id:GCFG.clientId,redirect_uri:location.origin+location.pathname.replace(/[^\/]*$/,''),response_type:ret.gk?'code token':'token',scope:GCFG.scope,include_granted_scopes:'true',state:st,hd:GCFG.hd});if(ret.gk)p.set('access_type','offline');
   if(prompt)p.set('prompt',prompt);if(em)p.set('login_hint',em);return 'https://accounts.google.com/o/oauth2/v2/auth?'+p;};
 /* ¿se puede renovar el acceso a Google en silencio? Solo en la app publicada, con permiso dado antes y sin haber fallado hace poco */
 window.gSilentOK=function(){try{var q=new URLSearchParams(location.search);if(q.has('sim')||q.has('demo')||q.has('medir'))return false;
@@ -29,7 +29,8 @@ window.gSilentOK=function(){try{var q=new URLSearchParams(location.search);if(q.
 window.gReach=function(ms){return new Promise(function(res){var done=false,t=setTimeout(function(){done=true;res(false);},ms||2500);
   try{fetch('https://www.gstatic.com/generate_204',{mode:'no-cors',cache:'no-store'}).then(function(){if(!done){clearTimeout(t);res(true);}},function(){if(!done){clearTimeout(t);res(false);}});}catch(e){clearTimeout(t);res(false);}});};
 /* al abrir: si el acceso caducó (o le queda poco), se pide otro antes de nada. Mientras se comprueba, el coche espera para no empezar a sonar y cortarse */
-window.__silent=(function(){try{if(GRET||/(^|[#&])(access_token|error)=/.test(location.hash))return Promise.resolve(false);var t=null;try{t=JSON.parse(localStorage.getItem('lg.tok')||'null');}catch(e){}
+window.__silent=(function(){try{if(GRET||/(^|[#&])(access_token|error)=/.test(location.hash))return Promise.resolve(false);
+  var gk=null;try{gk=JSON.parse(localStorage.getItem('lg.gk')||'null');}catch(e){}if(gk&&gk.rt&&gk.sec)return Promise.resolve(false); // con la llave se renueva por detrás, sin salir de la appvar t=null;try{t=JSON.parse(localStorage.getItem('lg.tok')||'null');}catch(e){}
   if(t&&t.e-Date.now()>15*60e3)return Promise.resolve(false);if(!gSilentOK())return Promise.resolve(false);
   var g=function(k){try{return +JSON.parse(localStorage.getItem('lg.'+k)||'0')||0;}catch(e){return 0;}},iok=g('ifrOK'),ifl=g('ifrFail');
   if(iok>=ifl||Date.now()-ifl>12*3600e3){window.__ifrFirst=true;return Promise.resolve(false);} // el marco invisible no quita la pantalla: se prueba primero, ya con la app en marcha
@@ -146,7 +147,7 @@ h3{font-size:18px}
 .tracks{display:flex;flex-direction:column}
 .tr{display:grid;grid-template-columns:44px minmax(0,1fr) auto auto auto;align-items:center;gap:12px;padding:6px 8px;border-radius:8px;min-height:56px}
 .tr:hover{background:rgba(255,255,255,.035)}
-.tr.cur{background:rgba(255,154,46,.07)}.tr.off{opacity:.38}.lyr-pend{animation:lyrP 1.4s ease-in-out infinite}@keyframes lyrP{50%{opacity:.4}}.pc-lyr{color:var(--sub);font-size:13px;letter-spacing:.1em;line-height:1.5}.pc-lyr.pend{animation:lyrP 1.4s ease-in-out infinite}
+.tr.cur{background:rgba(255,154,46,.07)}.tr.off{opacity:.38}.lyr-pend{animation:lyrP 1.4s ease-in-out infinite}.gdot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#8a8a8a;margin-right:6px;flex:none}.g-ok .gdot{background:#57d468;box-shadow:0 0 6px rgba(87,212,104,.8)}.g-busy .gdot{background:#ffb347;animation:lyrP 1s ease-in-out infinite}.g-off .gdot,.g-out .gdot{background:#ff5b4a}.g-net .gdot{background:#ffb347}.gpill{display:inline-flex;align-items:center}.pc-gp{appearance:none;background:none;border:1px solid rgba(255,255,255,.14);border-radius:14px;color:inherit;font:inherit;font-size:12px;letter-spacing:.12em;padding:4px 10px;margin-right:10px;cursor:pointer;display:inline-flex;align-items:center;opacity:.85}.pc-gp:hover{opacity:1}.pc-gp.g-off,.pc-gp.g-out{color:#ff8a7a;border-color:rgba(255,91,74,.5)}.ts.blink{animation:tsBlink 1s ease-in-out infinite}@keyframes tsBlink{0%,100%{opacity:.85}50%{opacity:.15}}@keyframes lyrP{50%{opacity:.4}}.pc-lyr{color:var(--sub);font-size:13px;letter-spacing:.1em;line-height:1.5}.pc-lyr.pend{animation:lyrP 1.4s ease-in-out infinite}
 .tr.cur .tt{color:var(--amber-hi)}
 .tr .cv{width:44px;height:44px;border-radius:4px;overflow:hidden;background:#2a2c30;display:grid;place-items:center;font:400 15px var(--f-display);color:rgba(255,245,230,.8)}
 .tr .cv img{width:100%;height:100%;object-fit:cover}
@@ -521,8 +522,9 @@ const AUTH={token:null,exp:0,client:null,waiters:[],busy:false,lastAsk:0,
   /* solo dentro de un toque o clic: Google abre una ventana un instante */
   request(){this.lastAsk=Date.now();if(!this.init()){if(window.__gisErr)toast('No se pudo cargar el acceso de Google. Revisa la conexión.');loadGIS();return false;}
     if(this.busy)return true;this.busy=true;try{this.client.requestAccessToken({prompt:LS.get('authed',false)?'':'consent'});}catch{this.busy=false;return false;}return true;},
-  get(wait){if(this.ok())return Promise.resolve(this.token);if(!wait)return Promise.reject(Object.assign(new Error('no_token'),{code:'no_token'}));
-    if(!this.busy){if(document.body.classList.contains('carmode')){this.refresh();try{CAR.say('CONECTANDO CON GOOGLE…',4000);}catch{}}else toast('Toca la pantalla para reconectar con Google',4000);}
+  get(wait){if(this.ok())return Promise.resolve(this.token);
+    if(GK.has())return this.refresh().then(()=>{if(this.ok())return this.token;throw Object.assign(new Error('no_token'),{code:'no_token'});}); // con la llave: se renueva por detrás y sigueif(!wait)return Promise.reject(Object.assign(new Error('no_token'),{code:'no_token'}));
+    if(!this.busy){if(document.body.classList.contains('carmode')){this.refresh();try{CAR.say('CONECTANDO CON GOOGLE…',4000);}catch{}}else toast('Sin conexión con Google: reconectando…',4000);}
     return new Promise((res,rej)=>{const w={res,rej};this.waiters.push(w);setTimeout(()=>{const i=this.waiters.indexOf(w);if(i>=0){this.waiters.splice(i,1);rej(Object.assign(new Error('timeout'),{code:'no_token'}));}},120000);});},
   redirect(){try{saveStateNow();}catch{}location.href=gAuthURL('');},
   /* ¿el navegador deja sonar sin tocar? (Firefox lo dice; los demás, no se sabe) */
@@ -541,42 +543,100 @@ const AUTH={token:null,exp:0,client:null,waiters:[],busy:false,lastAsk:0,
       const onm=e=>{if(e.origin===location.origin&&e.data&&e.data.t==='gtok')take(e.data.h);};addEventListener('message',onm);
       iv=setInterval(()=>{try{const h=f.contentWindow&&f.contentWindow.location.hash;if(h&&/access_token=|error=/.test(h))take(h);}catch{}},300);tt=setTimeout(()=>fin(false,'tiempo'),ms);
       f.setAttribute('aria-hidden','true');f.tabIndex=-1;f.style.cssText='position:fixed;left:-30px;top:-30px;width:2px;height:2px;border:0;opacity:0;pointer-events:none';f.src=u;document.body.append(f);});},
-  apply(tok,secs){const e=Date.now()+((secs||3600)-120)*1000;this.token=tok;this.exp=e;LS.set('authed',true);LS.set('tok',{t:tok,e});LS.set('silentFail',0);
+  apply(tok,secs){const e=Date.now()+((secs||3600)-120)*1000;this.token=tok;this.exp=e;LS.set('authed',true);LS.set('tok',{t:tok,e});LS.set('silentFail',0);setTimeout(()=>authUI(),0);
     this.waiters.splice(0).forEach(w=>w.res(tok));try{STREAM.send();}catch{}setTimeout(()=>{try{onAuth();}catch{}},0);},
   /* renovación sin ventanas, de una en una: primero el marco invisible; si este navegador no lo deja, la vuelta completa a Google
      solo cuando no suena nada (en el coche, o al abrir); y si está sonando, entre dos canciones (si el navegador deja sonar solo) */
   refresh(o={}){if(this._rf)return this._rf;return this._rf=(async()=>{try{if(!LS.get('authed',false)||window.top!==window||/[?&](sim|demo|medir)\b/.test(location.search))return false;
-      if(this.ok()&&this.exp-Date.now()>(o.min||10*60e3))return true;this.lastTry=Date.now();
+      if(this.ok()&&this.exp-Date.now()>(o.min||10*60e3))return true;this.lastTry=Date.now();authUI('busy');
+      if(GK.has()){if(await GK.renew())return true;if(GK.has())return false;} // la llave: una petición a Google y listo (sin marcos, ventanas ni recargas)
       if(!navigator.onLine||!await gReach(3000)){clog('acceso: sin conexión con Google');return false;}
       if((o.force||this.iframeOK())&&await this.iframe())return true;
       const car=document.body.classList.contains('carmode'),idle=!P.current||(AE.el.paused&&!S.loading);
       if((car||o.boot)&&idle&&gSilentOK())return await this.silentNow(P.current?Object.assign(resumeSnap(P.qi),{play:false,pos:AE.el.currentTime||0}):null);
-      return false;}finally{this._rf=null;}})();},
+      return false;}finally{this._rf=null;setTimeout(()=>authUI(),0);}})();},
   /* entre dos canciones, en el coche: si al acceso le quedan menos de 4 minutos, se renueva ahí mismo (un par de segundos de silencio) en vez de cortar después */
-  needBoundary(){return!S.ctrl&&document.body.classList.contains('carmode')&&LS.get('authed',false)&&navigator.onLine&&(!this.token||this.exp-Date.now()<4*60e3)&&this.autoplay()==='allowed'&&gSilentOK();},
+  needBoundary(){return!S.ctrl&&!GK.has()&&document.body.classList.contains('carmode')&&LS.get('authed',false)&&navigator.onLine&&(!this.token||this.exp-Date.now()<4*60e3)&&this.autoplay()==='allowed'&&gSilentOK();},
   async boundary(ni){if(!this.needBoundary())return false;if(this.iframeOK()&&await this.iframe())return false; // si el marco invisible vale, ni se para la música
     return this.silentNow(resumeSnap(ni));},
-  signOut(){try{if(this.token&&window.google)google.accounts.oauth2.revoke(this.token,()=>{});}catch{}this.token=null;this.exp=0;LS.set('authed',false);LS.set('tok',null);try{STREAM.send();}catch{}renderAll();}};
+  signOut(){try{if(this.token&&window.google)google.accounts.oauth2.revoke(this.token,()=>{});}catch{}this.token=null;this.exp=0;LS.set('authed',false);LS.set('tok',null);try{GK.clear();}catch{}try{STREAM.send();}catch{}renderAll();}};
+/* ===================== Google sin cortes =====================
+   Con la «llave» de Google (se activa una vez con el secreto del cliente), el acceso se renueva por detrás con una simple petición a Google:
+   sin ventanas, sin marcos, sin recargar y en cualquier navegador (Brave, Firefox…), también con la pantalla apagada.
+   La llave vive en este aparato y en la zona privada de la app en tu Drive (acceso.json): el coche y el móvil la cogen solos la primera vez que se conectan.
+   Nunca va en una dirección: solo viaja dentro de la petición a Google. */
+const GK={busy:null,
+  get(){const g=LS.get('gk',null);return g&&g.rt&&g.sec?g:null;},has(){return!!this.get();},
+  set(g){LS.set('gk',g);LS.set('gkBad','');setTimeout(()=>authUI(),0);},
+  clear(why,bad){const g=this.get();LS.set('gk',null);if(bad&&g)LS.set('gkBad',String(g.rt).slice(-12));if(why)LS.set('gkErr','La llave de Google dejó de valer ('+why+'). Pega el secreto y pulsa «Activar» otra vez.');clog('llave de Google: '+(why||'quitada'));setTimeout(()=>authUI(),0);},
+  async post(url,params){const ab=window.AbortController?new AbortController():null,tt=setTimeout(()=>{try{ab&&ab.abort();}catch{}},15000);
+    try{const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(params),signal:ab?ab.signal:undefined});
+      let j={};try{j=await r.json();}catch{}return{ok:r.ok,status:r.status,j};}catch(e){return{ok:false,status:0,j:{error:'net'}};}finally{clearTimeout(tt);}},
+  renew(){const g=this.get();if(!g)return Promise.resolve(false);if(this.busy)return this.busy;
+    return this.busy=(async()=>{try{const r=await this.post('https://oauth2.googleapis.com/token',{grant_type:'refresh_token',client_id:CFG.clientId,client_secret:g.sec,refresh_token:g.rt});
+        if(r.ok&&r.j.access_token){AUTH.apply(r.j.access_token,+r.j.expires_in||3600);LS.set('gkOK',Date.now());clog('acceso renovado con la llave, sin ventanas');return true;}
+        const e=String(r.j.error||('http '+r.status));clog('la llave de Google no renueva ('+e+')');
+        if(/^(invalid_grant|invalid_client|unauthorized_client)$/.test(e))this.clear(e==='invalid_client'?'el secreto ya no vale':'Google la ha quitado',true);
+        return false;}finally{this.busy=null;setTimeout(()=>authUI(),0);}})();},
+  /* coche y móvil: la cogen de tu Drive en cuanto tienen acceso (una vez) */
+  async pull(){if(this.has()||!AUTH.ok())return false;try{const x=await AD.read('acceso.json');if(!x||!x.rt||!x.sec||String(x.rt).slice(-12)===LS.get('gkBad',''))return false;
+      this.set({rt:x.rt,sec:x.sec,at:x.at||Date.now(),by:x.by||''});LS.set('gkErr','');clog('llave de Google desde tu Drive ('+(x.by||'otro aparato')+')');return true;}catch{return false;}},
+  async push(g){for(let k=0;k<3;k++){try{await AD.write('acceso.json',{v:1,rt:g.rt,sec:g.sec,at:g.at,by:(device&&device.name)||''});return true;}catch{await new Promise(r=>setTimeout(r,3000));}}return false;},
+  msg(t){LS.set('gkErr',t);toast(t,7000);renderSoon();},
+  /* activarla, una vez: Google pide permiso (en una ventanita o en esta misma pantalla) y da un código que aquí se cambia por la llave */
+  async swap(code,sec,ru){const tk=u=>this.post('https://oauth2.googleapis.com/token',{grant_type:'authorization_code',code,client_id:CFG.clientId,client_secret:sec,redirect_uri:u});
+    let x=await tk(ru);if(!x.ok&&ru==='postmessage'&&/redirect/i.test(String(x.j.error)+' '+String(x.j.error_description)))x=await tk(location.origin);
+    if(!x.ok){this.msg('No se pudo activar: '+(x.j.error_description||x.j.error||('error '+x.status))+(x.j.error==='invalid_client'?' (revisa el secreto)':''));return false;}
+    if(x.j.access_token)AUTH.apply(x.j.access_token,+x.j.expires_in||3600);
+    if(!x.j.refresh_token){ // Google ya había dado una llave antes y no la repite: se retira ese permiso y se vuelve a pulsar «Activar» (pedirá permiso otra vez)
+      try{if(x.j.access_token)await this.post('https://oauth2.googleapis.com/revoke',{token:x.j.access_token});}catch{}
+      AUTH.token=null;AUTH.exp=0;LS.set('tok',null);this.msg('Google no ha dado la llave a la primera: pulsa «Activar» otra vez (te volverá a pedir permiso).');return false;}
+    const g={rt:x.j.refresh_token,sec,at:Date.now(),by:(device&&device.name)||''};this.set(g);LS.set('gkErr','');const ok=await this.push(g);
+    toast(ok?'Google sin cortes: activado. Vale para el coche, el móvil y el ordenador':'Activado en este aparato (se compartirá con los demás al conectar)',6000);renderSoon();return true;},
+  start(sec){sec=String(sec||'').trim();if(sec.length<16){toast('Pega el secreto del cliente de Google (empieza por GOCSPX-)',5000);return;}if(!navigator.onLine){toast('Sin conexión');return;}
+    if(!(window.google&&google.accounts&&google.accounts.oauth2)){loadGIS();toast('Preparando Google… pulsa «Activar» otra vez',4000);return;}
+    try{const c=google.accounts.oauth2.initCodeClient({client_id:CFG.clientId,scope:CFG.scope,ux_mode:'popup',hd:CFG.hd,login_hint:S.email||undefined,
+        callback:r=>{clearTimeout(this.wt);if(!r||r.error||!r.code){this.msg('Google no ha dado permiso ('+((r&&r.error)||'?')+')');return;}this.swap(r.code,sec,'postmessage');},
+        error_callback:e=>{clearTimeout(this.wt);this.msg('La ventanita de Google no salió bien ('+((e&&e.type)||'?')+'). Prueba «Activar en esta pantalla».');}});
+      c.requestCode();clearTimeout(this.wt);this.wt=setTimeout(()=>{if(!this.has())toast('¿No sale la ventanita de Google? Prueba «Activar en esta pantalla»',6000);},30000);}
+    catch(e){this.msg('No se pudo abrir Google: prueba «Activar en esta pantalla».');}},
+  /* sin ventanita: se va a Google en esta misma pantalla y vuelve con el código detrás del # (nunca llega a GitHub) */
+  startHere(sec){sec=String(sec||'').trim();if(sec.length<16){toast('Pega el secreto del cliente de Google (empieza por GOCSPX-)',5000);return;}if(!navigator.onLine){toast('Sin conexión');return;}
+    try{sessionStorage.setItem('lg.gksec',sec);}catch{}try{saveStateNow();}catch{}location.href=gAuthURL('consent',{gk:1});},
+  finish(code){let sec='';try{sec=sessionStorage.getItem('lg.gksec')||'';sessionStorage.removeItem('lg.gksec');}catch{}
+    if(!sec){this.msg('Falta el secreto: pégalo otra vez y pulsa «Activar».');return;}this.swap(code,sec,location.origin+location.pathname.replace(/[^\/]*$/,''));}};
+/* ¿conectado con Google? Siempre a la vista: arriba en el móvil y en el ordenador, y la luz «GOOGLE» en el coche */
+function gState(){if(!LS.get('authed',false))return'out';if(AUTH.ok())return'ok';if(!navigator.onLine)return'net';if(GK.busy||AUTH._rf||AUTH._ifr)return'busy';return'off';}
+const G_TXT={ok:'Conectado con Google',busy:'Conectando con Google…',off:'Sin conexión con Google',net:'Sin cobertura',out:'Sin entrar en Google'};
+function gLabel(s,pc){return pc?(s==='ok'?'GOOGLE':s==='busy'?'GOOGLE…':s==='net'?'SIN RED':'SIN GOOGLE'):(s==='ok'?'Google':s==='busy'?'Google…':s==='net'?'Sin red':'Sin Google');}
+function authUI(force){const s=force||gState();if(authUI.s===s)return;authUI.s=s;
+  document.querySelectorAll('[data-gpill]').forEach(el=>{el.classList.remove('g-ok','g-busy','g-off','g-net','g-out');el.classList.add('g-'+s);el.title=G_TXT[s];const t=el.querySelector('.gtx');if(t)t.textContent=gLabel(s,el.dataset.gpill==='pc');});
+  try{if(document.body.classList.contains('carmode')&&typeof CAR!=='undefined'&&CAR&&CAR.state&&CAR.state.gs!==s)CAR.setState({gs:s});}catch{}}
+function gPill(pc){const s=gState();return h('button',{class:(pc?'pc-gp':'chip gpill')+' g-'+s,'data-gpill':pc?'pc':'m','data-act':'gInfo',title:G_TXT[s],'aria-label':G_TXT[s]},h('i',{class:'gdot'}),h('span',{class:'gtx'},gLabel(s,pc)));}
+function gInfo(){const s=gState(),k=GK.has(),left=AUTH.ok()?Math.max(0,Math.round((AUTH.exp-Date.now())/60e3)):0;authUI.s=null;authUI();
+  openSheet(h('h3',null,G_TXT[s]),h('p',{class:'sub',style:'margin:0'},
+      s==='ok'?(k?'Se renueva solo, por detrás y sin ventanas (Google sin cortes está activado).':'Caduca en '+left+' min. Para que se renueve siempre solo, sin ventanas: Ajustes → Google → «Google sin cortes».'):
+      s==='net'?'No hay cobertura: suena lo guardado en este aparato. Se reconecta solo al volver la red.':s==='busy'?'Renovando el acceso por detrás…':
+      s==='out'?'Entra con tu cuenta de Google para ver tu música.':k?'Lo está reintentando solo, por detrás. Si tarda, pulsa Reconectar.':'Pulsa Reconectar: va a Google en esta misma pantalla y vuelve (sin ventanas).'),
+    h('div',{class:'row',style:'justify-content:flex-end'},h('button',{class:'pbtn ghost',onclick:()=>{closeLayer();if(typeof PC!=='undefined'&&PC.on)LS.set('pcStart',0);go('ajustes');}},'Ajustes'),
+      s==='ok'||s==='busy'?null:h('button',{class:'pbtn amber',onclick:()=>{closeLayer();ACT.login();}},s==='out'?'Entrar con Google':'Reconectar'),h('button',{class:'pbtn',onclick:closeLayer},'Vale')));}
 /* lo que sonaba, para seguir igual tras volver de Google */
 function resumeSnap(ni){const a=Math.max(0,ni-30);return{q:P.q.slice(a,ni+300),qi:ni-a,src:P.src||'',sh:!!P.shuffle,rp:P.repeat,rs:P.radioSeed&&P.radioSeed.id||null,rh:P.radioHint||null,pos:0,car:typeof CAR!=='undefined'&&CAR?CAR.applied:null};}
 /* el acceso se renueva solo, sin ventanas: cada poco se mira si caduca pronto (y al volver la cobertura) */
-setInterval(()=>{if(!LS.get('authed',false)||S.ctrl)return;const left=AUTH.ok()?AUTH.exp-Date.now():0;if(left>10*60e3)return;
+setInterval(()=>{authUI();if(!LS.get('authed',false)||S.ctrl)return;const left=AUTH.ok()?AUTH.exp-Date.now():0;if(left>10*60e3)return;
   if(Date.now()-(AUTH.lastTry||0)<(left>0?120e3:45e3))return;AUTH.refresh();},15000);
-addEventListener('online',()=>{clog('vuelve la conexión');AUTH.lastTry=0;setTimeout(()=>AUTH.refresh(),1500);});
-addEventListener('offline',()=>clog('sin conexión'));
-/* un toque también lo intenta; en el coche NUNCA se abre la ventana de Google (ni se pide «Permitir»): todo por detrás */
-document.addEventListener('click',()=>{if(!LS.get('authed',false)||!navigator.onLine||AUTH.busy)return;
-  if(document.body.classList.contains('carmode')){const left=AUTH.ok()?AUTH.exp-Date.now():0;if(left<10*60e3&&Date.now()-(AUTH.lastTry||0)>20e3)AUTH.refresh();return;}
-  if(Date.now()-AUTH.lastAsk<90e3||!AUTH.soon())return;
-  if(AUTH.iframeOK()&&Date.now()-(AUTH.lastTry||0)>60e3){AUTH.refresh();return;} // primero sin ventana
-  AUTH.request();},true);
+addEventListener('online',()=>{clog('vuelve la conexión');AUTH.lastTry=0;authUI();setTimeout(()=>AUTH.refresh(),1500);});
+addEventListener('offline',()=>{clog('sin conexión');authUI();});
+/* un toque también lo intenta, siempre por detrás: la ventana de Google NUNCA se abre sola (ni en el coche, ni en el móvil, ni en el ordenador) */
+document.addEventListener('click',()=>{if(!LS.get('authed',false)||!navigator.onLine||AUTH.busy||S.ctrl)return;const left=AUTH.ok()?AUTH.exp-Date.now():0;
+  if(left<10*60e3&&Date.now()-(AUTH.lastTry||0)>20e3)AUTH.refresh();},true);
 function loadGIS(){if(window.__gis||window.google&&google.accounts)return;window.__gis=1;const s=document.createElement('script');s.src='https://accounts.google.com/gsi/client';s.async=true;s.onload=()=>{try{gisReady();}catch{}};s.onerror=()=>{window.__gis=0;window.__gisErr=1;};document.head.append(s);}
 
 async function gfetch(url,opt={},wait=false){const tok=await AUTH.get(wait);const o=Object.assign({},opt,{headers:Object.assign({},opt.headers,{Authorization:'Bearer '+tok})});delete o.ms;delete o.hms;let ht=0;
   if(opt.ms&&window.AbortController&&!o.signal){const ab=new AbortController();o.signal=ab.signal;setTimeout(()=>ab.abort(),opt.ms);} // con poca cobertura, mejor rendirse y reintentar que quedarse colgado
   else if(opt.hms&&window.AbortController&&!o.signal){const ab=new AbortController();o.signal=ab.signal;ht=setTimeout(()=>ab.abort(),opt.hms);} // solo hasta que empieza a llegar
   let r;try{r=await fetch(url,o);}catch(e){clearTimeout(ht);const to=e&&e.name==='AbortError';throw Object.assign(new Error(to?'timeout':'net'),{code:to?'timeout':'net'});}clearTimeout(ht);
-  if(r.status===401){AUTH.token=null;AUTH.exp=0;LS.set('tok',null);renderSoon();throw Object.assign(new Error('auth'),{code:'auth'});}
+  if(r.status===401){AUTH.token=null;AUTH.exp=0;LS.set('tok',null);authUI();if(GK.has()&&!opt._re&&await AUTH.refresh({force:true})&&AUTH.ok())return gfetch(url,Object.assign({},opt,{_re:1}),wait);renderSoon();throw Object.assign(new Error('auth'),{code:'auth'});}
   if(!r.ok)throw Object.assign(new Error('HTTP '+r.status),{code:'http',status:r.status});return r;}
 const gjson=(path,params,wait)=>gfetch(G+path+(params?'?'+new URLSearchParams(params):''),{ms:30000},wait).then(r=>r.json());
 
@@ -941,6 +1001,7 @@ async function srcFor(t,o={}){if(t.test||t.demo)return t.url;
   if(BL.mem.has(t.id))return URL.createObjectURL(BL.mem.get(t.id));
   {const b=await AC.get(t.id);if(b)return URL.createObjectURL(b);}
   if(isOffline())throw Object.assign(new Error('offline'),{code:'offline'});
+  if(!AUTH.ok()&&GK.has()&&navigator.onLine){try{await AUTH.refresh();}catch{}}
   if(!AUTH.ok()&&!o.wait)throw Object.assign(new Error('no_token'),{code:'no_token'});
   if(!o.noStream&&!BL.inflight.has(t.id)&&AUTH.ok()){if(!STREAM.on())await STREAM.send();if(STREAM.on()){STREAM.busy=t.id;STREAM.busyAt=Date.now();return STREAM.url(t);}}
   S.loading=t.id;renderPlayer();
@@ -966,7 +1027,7 @@ const P={q:[],orig:null,qi:-1,shuffle:false,repeat:'off',src:'',
     // sin acceso a Google: si hay algo guardado en el aparato, suena eso ya (antes el móvil se quedaba hasta 2 minutos callado esperando un toque)
     try{url=await srcFor(t,{wait:!car&&(AUTH.ok()||!(AC.ids.size||S.dl.size)),noStream:noStream||this.noStreamFor===t.id});}catch(e){if(this.lt!==lt)return;this.loading=0;
       if(['offline','no_token','auth','net','timeout'].includes(e.code)&&this.jumpPlayable(i,lt,{autoplay})){ // sin red o sin Google: otra que ya esté en el aparato
-        if(!car&&(e.code==='no_token'||e.code==='auth')&&navigator.onLine&&Date.now()-(this.noAccT||0)>5*60e3){this.noAccT=Date.now();toast('Sin acceso a Google: suena lo guardado en este aparato. Toca la pantalla para reconectar',5000);try{AUTH.refresh();}catch{}}
+        if(!car&&(e.code==='no_token'||e.code==='auth')&&navigator.onLine&&Date.now()-(this.noAccT||0)>5*60e3){this.noAccT=Date.now();toast('Sin conexión con Google: suena lo guardado en este aparato',5000);try{AUTH.refresh();}catch{}}
         return;}
       AE.errs++;clog('no carga «'+(t.t||'')+'» ('+(e.code||e.message||'?')+')');const noAcc=e.code==='no_token'||e.code==='auth';
       if(car){ // en el coche no se rinde: se renueva el acceso por detrás (o se espera a la cobertura) y se vuelve a intentar solo
@@ -977,8 +1038,8 @@ const P={q:[],orig:null,qi:-1,shuffle:false,repeat:'off',src:'',
         else if(AE.errs<4&&this.qi+1<this.q.length)setTimeout(()=>{if(this.lt===lt)this.load(this.qi+1,{autoplay});},1200);
         else{AE.errs=0;setTimeout(again,15000);}
         renderPlayer();return;}
-      toast(e.code==='offline'?(prefs.offline?'Modo sin conexión: no hay nada descargado aquí':'Sin conexión y «'+(t.t||'')+'» no está descargada'):noAcc?'Toca la pantalla para reconectar con Google':'No se pudo cargar «'+(t.t||'')+'»');
-      if(!noAcc&&AE.errs<4&&this.qi+1<this.q.length)setTimeout(()=>{if(this.lt===lt)this.load(this.qi+1);},1200);else AE.errs=0;renderPlayer();return;}
+      toast(e.code==='offline'?(prefs.offline?'Modo sin conexión: no hay nada descargado aquí':'Sin conexión y «'+(t.t||'')+'» no está descargada'):noAcc?'Sin conexión con Google: reconectando…':'No se pudo cargar «'+(t.t||'')+'»');
+      if(noAcc)AUTH.refresh();if(!noAcc&&AE.errs<4&&this.qi+1<this.q.length)setTimeout(()=>{if(this.lt===lt)this.load(this.qi+1);},1200);else AE.errs=0;renderPlayer();return;}
     if(this.lt!==lt)return;this.loading=0;autoplay=this.loadAuto;
     setDeckSrc(AE.cur,url);
     if(pos>0){const d=AE.el,once=()=>{try{d.currentTime=pos;}catch{}d.removeEventListener('loadedmetadata',once);};d.addEventListener('loadedmetadata',once);}
@@ -1305,7 +1366,7 @@ function onboarding(){return h('div',{class:'sec'},
 
 function viewHome(v){if(isOffline())v.append(h('div',{class:'note'},h('b',null,prefs.offline?'Modo sin conexión. ':'Sin conexión. '),'Suena lo que tienes descargado. ',h('button',{class:'chip','data-act':'libTab','data-k':'descargas'},'Ver lo descargado')));const hr=new Date().getHours();const greet=hr<6?'Buenas noches':hr<13?'Buenos días':hr<21?'Buenas tardes':'Buenas noches';
   v.append(h('div',{class:'row'},h('h1',null,greet),h('span',{class:'sp'}),
-    device?h('button',{class:'chip','data-act':'go','data-v':'ajustes'},ic(KIND[device.kind].icon,'width:16px;height:16px'),device.name):null,
+    LS.get('authed',false)?gPill(false):null,device?h('button',{class:'chip','data-act':'go','data-v':'ajustes'},ic(KIND[device.kind].icon,'width:16px;height:16px'),device.name):null,
     h('button',{class:'ibtn','data-act':'carOn','aria-label':'Modo coche'},ic('car'))));
   if(!LS.get('authed',false)){v.append(loginCard());return;}
   if(!S.libReady){v.append(h('div',{class:'lcd',style:'padding:16px 18px;font-size:18px'},'SINTONIZANDO TU BIBLIOTECA…'));return;}
@@ -2067,8 +2128,15 @@ function viewSettings(v){v.append(h('h1',null,'Ajustes'));
   v.append(h('div',{class:'sec'},secH('Claude DJ'),h('p',{class:'sub',style:'margin:0;max-width:62ch'},'Pega tu clave de la API de Anthropic (la de Jarvis). Se guarda en la zona privada de la app en tu Drive, así que vale para todos tus aparatos.'),
     h('div',{class:'row'},h('label',{class:'field',style:'flex:1;min-width:220px;max-width:420px'},h('span',{class:'label'},'Clave de la API'),key),
       h('button',{class:'pbtn amber',style:'align-self:flex-end',onclick:()=>{setCfg({apiKey:key.value.trim()});toast(key.value.trim()?'Clave guardada':'Clave borrada');renderView(true);}},'Guardar'))));
-  v.append(h('div',{class:'sec'},secH('Cuenta de Google'),h('div',{class:'sub'},LS.get('authed',false)?(S.email||'Conectado')+(AUTH.ok()?' · conectado':' · sin conexión ahora'):'Sin conectar'),
-    h('div',{class:'row'},AUTH.ok()?null:h('button',{class:'pbtn amber','data-act':'login'},'Entrar con Google'),h('button',{class:'pbtn','data-act':'go','data-v':'importar'},ic('up'),'Tu Drive'),
+  const gk=GK.get(),gsec=h('input',{type:'password',id:'gkSec',placeholder:'GOCSPX-…',autocomplete:'off',spellcheck:'false'}),gErr=LS.get('gkErr','');
+  if(!gk&&LS.get('authed',false)&&!S.ctrl)setTimeout(loadGIS,50); // para que la ventanita de activar salga al primer toque
+  v.append(h('div',{class:'sec'},secH('Google'),h('div',{class:'row'},gPill(false),h('span',{class:'sub'},LS.get('authed',false)?(S.email||'')+(S.email?' · ':'')+G_TXT[gState()]:'Sin entrar')),
+    gk?h('p',{class:'sub',style:'margin:0;max-width:62ch'},h('b',null,'Google sin cortes: activado'),(gk.by?' (desde '+gk.by+')':'')+'. El acceso se renueva solo, por detrás, sin ventanas ni pestañas, en el coche, el móvil y el ordenador.'):
+      LS.get('authed',false)&&!S.ctrl?h('div',{style:'display:flex;flex-direction:column;gap:8px'},h('p',{class:'sub',style:'margin:0;max-width:62ch'},h('b',null,'Google sin cortes. '),'Para que no se desconecte nunca y sin ventanas, una sola vez: en console.developers.google.com/auth/clients abre el cliente de Spoticar, pulsa «Add secret» (Añadir secreto), copia el secreto y pégalo aquí. Vale para el coche, el móvil y el ordenador.'),
+        gErr?h('div',{class:'note'},gErr):null,
+        h('div',{class:'row'},h('label',{class:'field',style:'flex:1;min-width:220px;max-width:420px'},h('span',{class:'label'},'Secreto del cliente de Google'),gsec),
+          h('button',{class:'pbtn amber',style:'align-self:flex-end',onclick:()=>GK.start(gsec.value)},'Activar'),h('button',{class:'pbtn ghost',style:'align-self:flex-end',onclick:()=>GK.startHere(gsec.value)},'Activar en esta pantalla'))):null,
+    h('div',{class:'row'},AUTH.ok()?null:h('button',{class:'pbtn amber','data-act':'login'},LS.get('authed',false)?'Reconectar':'Entrar con Google'),h('button',{class:'pbtn','data-act':'go','data-v':'importar'},ic('up'),'Tu Drive'),
       LS.get('authed',false)?h('button',{class:'pbtn ghost',onclick:()=>confirmSheet('Cerrar sesión','Lo descargado sigue en este aparato. Para volver a tu biblioteca tendrás que entrar de nuevo.','Cerrar sesión',()=>AUTH.signOut())},'Cerrar sesión'):null)));}
 </script>
 <script>
@@ -2193,8 +2261,11 @@ function loginCard(){return h('div',{class:'sec'},
   h('div',{class:'lcd',style:'padding:18px 20px'},h('div',{style:'font-size:22px'},'SPOTICAR'),h('div',{class:'dim',style:'font-size:14px;margin-top:4px'},'Tu música, desde tu Google Drive.')),
   h('p',{class:'sub',style:'margin:0;max-width:60ch'},'Entra con tu cuenta de asturtalent.org. La app solo lee tu música y guarda tus listas en una zona privada de tu Drive.'),
   h('div',{class:'row'},h('button',{class:'pbtn amber','data-act':'login'},'Entrar con Google'),h('button',{class:'pbtn','data-act':'soundTest'},ic('wave'),'Prueba de sonido')));}
-ACT.login=()=>{if(!navigator.onLine){toast('Sin conexión');return;}if(FORCE==='car'||document.body.classList.contains('carmode')){AUTH.redirect();return;} // en la tablet, sin ventanas: en esta misma pantalla
-  const ok=AUTH.request();if(!ok){AUTH.redirect();return;}clearTimeout(AUTH.lt);AUTH.lt=setTimeout(()=>{if(!AUTH.ok()&&AUTH.busy){AUTH.busy=false;AUTH.fail('popup');}},2500);};
+ACT.gInfo=()=>gInfo();
+ACT.login=async()=>{if(!navigator.onLine){toast('Sin conexión');return;}
+  if(LS.get('authed',false)&&!S.ctrl){if(GK.has()&&await GK.renew()){toast(G_TXT.ok);return;}if(AUTH.iframeOK()&&await AUTH.iframe()){toast(G_TXT.ok);return;}}
+  try{if(P.current)sessionStorage.setItem('lg.resume',JSON.stringify(Object.assign({at:Date.now()},resumeSnap(P.qi),{play:false,pos:AE.el.currentTime||0})));}catch{}
+  AUTH.redirect();}; // sin ventanitas ni pestañas nuevas: a Google en esta misma pantalla y de vuelta
 ACT.sync=el=>SYNC.run(el.dataset.deep==='1');
 ACT.syncStop=()=>{SYNC.cancel=true;toast('Parando…');};
 
@@ -2219,6 +2290,7 @@ let firstAuth=true;
 async function onAuth(){renderAll();const was=firstAuth;firstAuth=false;STREAM.send();try{refreshOffQueue();}catch{}
   if(!S.email){try{const j=await gjson('/about',{fields:'user(emailAddress)'});S.email=j.user.emailAddress;LS.set('email',S.email);}catch{}}
   try{await AD.list();}catch{}
+  if(!GK.has())GK.pull().catch(()=>{});
   await Promise.all([SY.pullAll().catch(()=>{}),LIB.pull().catch(()=>{}),loadStats(),ARTS.pull()]);
   if(was){const pend=device&&device.kind==='pc'&&(!LIB.idx||Object.values(LIB.idx.tracks).some(e=>!e.x));
     // canciones nuevas: si no hay biblioteca, ya; si no, solo los cambios de Drive, y en el coche cuando ya está sonando
@@ -2226,8 +2298,9 @@ async function onAuth(){renderAll();const was=firstAuth;firstAuth=false;STREAM.s
   DL.sync();if(S.stats)pushStats();renderAll();if(was)setTimeout(()=>{try{REV.all();}catch{}},60000);}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&AUTH.ok()&&Date.now()-SY.lastPull>60e3){SY.lastPull=Date.now();AD.list().catch(()=>{}).then(()=>{SY.pullAll().catch(()=>{});LIB.pull().catch(()=>{});});
   if(Date.now()-SYNC.last>30*60e3&&LIB.idx)setTimeout(()=>SYNC.quick(),5000);}});
-document.addEventListener('visibilitychange',()=>{if(document.hidden||S.ctrl||document.body.classList.contains('carmode')||!LS.get('authed',false)||!navigator.onLine)return;
-  const left=AUTH.ok()?AUTH.exp-Date.now():0,idle=!P.current||(AE.el.paused&&!S.loading);if(left>15*60e3||!idle||AUTH.iframeOK())return;
+document.addEventListener('visibilitychange',()=>{authUI();if(document.hidden||S.ctrl||!LS.get('authed',false)||!navigator.onLine)return;const left=AUTH.ok()?AUTH.exp-Date.now():0;if(left>15*60e3)return;
+  if(GK.has()){AUTH.refresh({min:15*60e3});return;} // con la llave: por detrás, sin salir de la app
+  if(document.body.classList.contains('carmode'))return;const idle=!P.current||(AE.el.paused&&!S.loading);if(!idle||AUTH.iframeOK())return;
   setTimeout(async()=>{try{await AUTH._rf;}catch{}if(!document.hidden&&(!P.current||AE.el.paused)&&!(AUTH.ok()&&AUTH.exp-Date.now()>15*60e3))AUTH.refresh({boot:true,min:15*60e3});},400);});
 window.gisReady=()=>{AUTH.init();};
 
@@ -2247,6 +2320,7 @@ function firstRunSheet(){openSheet(h('h3',null,'¿Dónde estás abriendo Spotica
     sessionStorage.removeItem('lg.ret');sessionStorage.removeItem('lg.st');localStorage.removeItem('lg.oauth');}catch{}
   history.replaceState(null,'',location.pathname+(ret.s||'')+(ret.h&&!/access_token|error=/.test(ret.h)?ret.h:''));
   if(p.get('access_token')&&ok){const e=Date.now()+((+p.get('expires_in')||3600)-120)*1000;AUTH.token=p.get('access_token');AUTH.exp=e;LS.set('authed',true);LS.set('tok',{t:AUTH.token,e});LS.set('silentFail',0);}
+  if(p.get('code')&&ok&&ret.gk){const c=p.get('code');setTimeout(()=>{try{GK.finish(c);}catch{}},1200);}
   else if(p.get('error')||!ok){if(ret.silent)LS.set('silentFail',Date.now());else setTimeout(()=>toast('Google no ha dado acceso ('+(p.get('error')||'estado')+').',5000),500);}})();
 /* volver a lo que sonaba tras renovar el acceso entre dos canciones (sigue por la siguiente, sin tocar nada) */
 function resumeLocal(){let r=null;try{r=JSON.parse(sessionStorage.getItem('lg.resume')||'null');sessionStorage.removeItem('lg.resume');}catch{}
@@ -2276,11 +2350,11 @@ async function boot(){const carFirst=FORCE==='car'||location.hash==='#coche';con
   else if(hv==='pc'||hv==='ordenador'||(!hv&&LS.get('pcStart',0)&&!prefs.carStart))setTimeout(pcOn,0);else if(hv==='coche'||prefs.carStart||(S.firstRun&&device.kind==='car')||(!hv&&LS.get('lastMode','')==='car'&&matchMedia('(display-mode: fullscreen),(display-mode: standalone)').matches))carOn(); // instalada en la tablet: abre directa en el coche
   await Promise.all([SY.loadLocal(),LIB.loadLocal(),AC.init()]);await loadRadioCache();
   try{const st=await IDB.get('kv','stats');if(st&&st.ym===ym()&&st.dev===device.id){S.stats=st;S.statsId=statsName();}}catch{}
-  await DL.init();renderAll();if(AUTH.ok())onAuth();
+  await DL.init();renderAll();oneTab();if(AUTH.ok())onAuth();
   clog('abre '+(FORCE||location.hash||'app')+' · sonar solo: '+AUTH.autoplay()+' · '+(navigator.onLine?'con red':'sin red')+' · acceso '+(AUTH.ok()?Math.round((AUTH.exp-Date.now())/60e3)+' min':'caducado'));
   if(LS.get('authed',false)&&(window.__ifrFirst||!AUTH.ok()||AUTH.exp-Date.now()<15*60e3))AUTH.boot=AUTH.refresh({boot:true,min:15*60e3});
   carAutostart();if(!document.body.classList.contains('carmode')&&!P.current&&!S.ctrl)try{resumeLocal();}catch{} // tras renovar Google en el móvil: la misma canción, en pausa
-  if(!carFirst){if(!LS.get('authed',false))loadGIS();else setTimeout(loadGIS,8000);} // Google Identity solo hace falta para la ventana de entrar (en el coche no se usa: todo sin ventanas)
+  // la ventanita de Google (Google Identity) ya no se carga sola: solo para activar la llave, en Ajustes
   if(S.firstRun&&!SIM&&!DEMO&&!FORCE)setTimeout(firstRunSheet,700);if(SIM)simInit();if(DEMO)demoLib();if(new URLSearchParams(location.search).has('medir'))medir();
   if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>{STREAM.send();setTimeout(()=>r.update().catch(()=>{}),carFirst?30000:3000);}).catch(()=>{});}
 </script>
@@ -2939,6 +3013,7 @@ class Component extends DCLogic {
   }
   go(d){ const n = this.songs().length; this.setState({ i: (this.state.i + d + n) % n, t: 0, ph: 'cover', pf: 0 }); }
   say(m, ms){ clearTimeout(this.mv); this.setState({ msg: m, mk: this.state.mk + 1 }); this.mv = setTimeout(() => this.setState({ msg: null }), ms || 2000); }
+  gInfo(){ const s = gState(); this.say(s === 'ok' ? (GK.has() ? 'GOOGLE CONECTADO · SE RENUEVA SOLO' : 'GOOGLE CONECTADO') : s === 'net' ? 'SIN COBERTURA · SUENA LO GUARDADO' : s === 'busy' ? 'CONECTANDO CON GOOGLE…' : 'SIN GOOGLE · RECONECTANDO SOLO…', 4000); if (s !== 'ok' && s !== 'busy') AUTH.refresh({ force: true }); }
   near(f){ const S = this.stations(); let b = 0; for (let k = 1; k < S.length; k++) if (Math.abs(S[k].f - f) < Math.abs(S[b].f - f)) b = k; const d = Math.abs(S[b].f - f); return { k: b, d, noise: d < 1.2 ? 0 : Math.min(1, (d - 1.2) / 2.5) }; }
   startNoise(){
     try {
@@ -3029,8 +3104,9 @@ class Component extends DCLogic {
       { lb: '+1', on: st.mode === 'once', d: 'M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3M18 3v4h-4M6 21v-4h4M11 10.5l1.5-1.5v6' },
       { lb: 'GUSTA', on: st.like, d: 'M12 20s-7-4.4-8.8-8.7C1.8 7.8 4 4.8 7 4.8c2 0 3.5 1.1 5 2.9 1.5-1.8 3-2.9 5-2.9 3 0 5.2 3 3.8 6.5C19 15.6 12 20 12 20z' },
       { lb: 'FUND', on: st.fund, d: 'M3 18c4 0 5-12 9-12s5 12 9 12' },
-      { lb: 'MUTE', on: st.mute, d: 'M4 9h4l5-4v14l-5-4H4zM16 9l5 6M21 9l-5 6', fn: () => this.mute() }
-    ].map(w => ({ lb: w.lb, d: w.d, fn: w.fn || noop, cls: 'ts' + (w.on ? ' on' : '') + (w.fn ? ' tap' : '') }));
+      { lb: 'MUTE', on: st.mute, d: 'M4 9h4l5-4v14l-5-4H4zM16 9l5 6M21 9l-5 6', fn: () => this.mute() },
+      { lb: 'GOOGLE', on: (st.gs || gState()) === 'ok', blink: (st.gs || gState()) === 'busy', d: 'M20.5 12.2c0 4.6-3.3 8.3-8.4 8.3a8.5 8.5 0 1 1 5.7-14.8M12.4 12.1h8.1', fn: () => this.gInfo() }
+    ].map(w => ({ lb: w.lb, d: w.d, fn: w.fn || noop, cls: 'ts' + (w.on ? ' on' : '') + (w.blink ? ' blink' : '') + (w.fn ? ' tap' : '') }));
     const PL = 'M7 5v14l12-7z', PA = 'M6 5h4v14H6zM14 5h4v14h-4z';
     const pp = { lb: st.playing ? 'PAUSA' : 'PLAY', d: st.playing ? PA : PL, mi: 'mi ' + (st.playing ? 'm-pause' : 'm-play'), cls: 'k1 pp' + (st.playing ? '' : ' dn'), fn: () => this.toggle() };
     const MO = ['norm', 'shuf', 'radio', 'once'];
@@ -4591,6 +4667,10 @@ const ROTS={dirty:0,last:0,t:0,
   async push(){clearTimeout(this.t);if(!this.dirty||!AUTH.ok()||S.ctrl||this.busy)return;this.busy=true;const d=this.dirty;
     try{const rem=await AD.read('rotacion.json').catch(()=>null);this.merge(rem);await AD.write('rotacion.json',this.pack());this.dirty=Math.max(0,this.dirty-d);this.last=Date.now();}catch{}finally{this.busy=false;}}};
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&ROTS.dirty)ROTS.push();});
+/* una sola pestaña sonando por aparato: si empieza a sonar otra pestaña o ventana de Spoticar, esta se calla (nada de dos músicas a la vez) */
+function oneTab(){if(oneTab.bc||!window.BroadcastChannel)return;try{const bc=oneTab.bc=new BroadcastChannel('spoticar-suena'),me=rid(8);
+  bc.onmessage=e=>{const d=e.data||{};if(d.t==='suena'&&d.me!==me&&P.current&&!AE.el.paused){P.pause();clog('suena en otra pestaña: esta se calla');}};
+  for(const d of AE.decks)d.addEventListener('play',()=>{try{bc.postMessage({t:'suena',me});}catch{}});}catch{}}
 function histW(id){const ts=HIST[id];if(!ts)return 1;const h=(Date.now()-ts)/3600e3;return h<3?.01:h<12?.03:h<24?.1:h<48?.25:h<96?.5:h<168?.75:1;}
 /* programación de emisora: como una radio de verdad. Lo nuevo suena más (en HIT FM mucho más), nunca el mismo artista seguido
    y una canción no se repite hasta que han pasado bastantes. */
@@ -5145,7 +5225,7 @@ function pcBuild(){const root=pcE('pc');root.innerHTML=`
   <div class="pc-logo"><img src="icon-192.png" alt="" width="28" height="28" style="border-radius:7px"><span class="pc-dot pc-glow" style="font-size:18px">SPOTICAR</span></div>
   <button class="pc-home" id="pcHome" aria-label="Inicio">${PCI.home}</button>
   <label class="pc-srch" id="pcSrchL"><span style="color:#c4561a;display:grid">${PCI.search}</span><span style="position:absolute;left:-9999px">Buscar</span><input id="pcQ" type="search" autocomplete="off" placeholder="CANCIÓN, ARTISTA O UN TROZO DE LA LETRA"></label>
-  <div class="pc-clock"><span class="pc-dot" id="pcClock" style="font-size:15px"></span><button class="pc-ib" id="pcDjTop" aria-label="Claude DJ">${PCI.dj}</button><button class="pc-ib" id="pcGear" aria-label="Ajustes">${PCI.gear}</button></div>
+  <div class="pc-clock"><button class="pc-gp g-${gState()}" id="pcG" data-gpill="pc" title="${G_TXT[gState()]}" aria-label="Estado de Google"><i class="gdot"></i><span class="gtx">${gLabel(gState(),true)}</span></button><span class="pc-dot" id="pcClock" style="font-size:15px"></span><button class="pc-ib" id="pcDjTop" aria-label="Claude DJ">${PCI.dj}</button><button class="pc-ib" id="pcGear" aria-label="Ajustes">${PCI.gear}</button></div>
 </header>
 <nav class="pc-panel pc-lib" aria-label="Tu biblioteca">
   <div class="pc-lbh"><span class="pc-lbx">${PCI.lib}TU BIBLIOTECA</span><button class="pc-ib" id="pcNewPl" aria-label="Crear lista" style="margin-left:auto">${PCI.plus}</button></div>
@@ -5186,6 +5266,7 @@ function pcBuild(){const root=pcE('pc');root.innerHTML=`
   let qt;on('pcQ','input',e=>{clearTimeout(qt);qt=setTimeout(()=>{PC.q=e.target.value;if(PC.view.v!=='search')pcGo({v:'search'});else pcRenderMain(true);},150);});
   on('pcQ','focus',()=>{setTimeout(()=>{try{FZ.get();}catch{}},60);if(PC.view.v!=='search')pcGo({v:'search'});});
   on('pcGear','click',()=>{LS.set('pcStart',0);pcOff();try{go('ajustes');}catch{}});
+  on('pcG','click',()=>gInfo());
   on('pcDjTop','click',()=>pcGo({v:'dj'}));
   on('pcChips','click',e=>{const b=e.target.closest('[data-f]');if(b){PC.libF=PC.libF===b.dataset.f&&b.dataset.f!=='all'?'all':b.dataset.f;pcRenderLib();}});
   on('pcNewPl','click',pcNewList);
