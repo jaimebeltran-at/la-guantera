@@ -3,7 +3,7 @@
    2) Las fuentes de Google se guardan una vez y no se vuelven a pedir.
    3) ./stream/<id>: la canción empieza a sonar en cuanto llegan los primeros trozos de Drive. El acceso a Google va en la
       cabecera (nunca en la dirección) y, cuando termina de llegar, la canción se guarda entera en el aparato para la próxima vez. */
-const V='guantera-v42',FONTS='gu-fonts-1',KEEP=[V,FONTS];
+const V='guantera-v43',FONTS='gu-fonts-1',KEEP=[V,FONTS];
 const SHELL=['./','./index.html','./manifest.webmanifest','./icon.svg','./manifest-coche.webmanifest','./manifest-ordenador.webmanifest','./manifest-movil.webmanifest','./coche.html','./ordenador.html','./movil.html','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(V).then(c=>c.addAll(SHELL.map(u=>new Request(u,{cache:'reload'})))).then(()=>self.skipWaiting()));});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>!KEEP.includes(k)).map(k=>caches.delete(k)))).then(()=>self.clients.claim()));});
@@ -58,13 +58,15 @@ async function stream(e,id,z){const range=e.request.headers.get('range')||'';
   const tok=await getTok();if(!tok)return new Response('',{status:401,statusText:'Sin acceso'});
   const url='https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(id)+'?alt=media',m=/bytes=(\d*)-(\d*)/.exec(range),s0=m&&m[1]?+m[1]:0;
   /* un trozo suelto (saltar dentro de la canción): se le pide tal cual a Drive */
-  if(m&&(s0>0||m[2]||m[1]==='')){let r;try{r=await fetch(url,{headers:{Authorization:'Bearer '+tok,Range:range}});}catch(x){return new Response('',{status:503});}
+  if(m&&(s0>0||m[2]||m[1]==='')){let r;try{r=await fetch(url,{headers:{Authorization:'Bearer '+tok,Range:range}});}catch(x){notify({t:'net',ok:false});return new Response('',{status:503});}
     const h=new Headers();for(const k of ['content-type','content-length','content-range','accept-ranges'])if(r.headers.get(k))h.set(k,r.headers.get(k));
     const n=+r.headers.get('content-length')||0;if(r.status===206&&!h.get('content-range')&&n&&z)h.set('Content-Range','bytes '+s0+'-'+(s0+n-1)+'/'+z);
     return new Response(r.body,{status:r.status,statusText:r.statusText,headers:h});}
   /* la canción desde el principio: suena según llega y, al acabar, se guarda */
   const ab=new AbortController();let r;
-  try{r=await fetch(url,{headers:{Authorization:'Bearer '+tok},signal:ab.signal});}catch(x){return new Response('',{status:503});}
+  /* sin datos la petición puede quedarse colgada mucho rato: a los 20 s sin respuesta se da por perdida y se avisa a la app */
+  const tt=setTimeout(()=>{try{ab.abort();}catch(x){}},20000);
+  try{r=await fetch(url,{headers:{Authorization:'Bearer '+tok},signal:ab.signal});}catch(x){clearTimeout(tt);notify({t:'net',ok:false});return new Response('',{status:503});}clearTimeout(tt);notify({t:'net',ok:true});
   if(!r.ok||!r.body)return new Response('',{status:r.status||502});
   const len=+r.headers.get('content-length')||z||0,type=r.headers.get('content-type')||'audio/mpeg',rd=r.body.getReader(),parts=[];let got=0,gone=false,ctl;
   const out=new ReadableStream({start(c){ctl=c;},cancel(){gone=true;if(!len||got<len*.35){try{ab.abort();}catch(x){}}}}); // si la saltas pronto, se deja de bajar
