@@ -30,7 +30,8 @@ window.gReach=function(ms){return new Promise(function(res){var done=false,t=set
   try{fetch('https://www.gstatic.com/generate_204',{mode:'no-cors',cache:'no-store'}).then(function(){if(!done){clearTimeout(t);res(true);}},function(){if(!done){clearTimeout(t);res(false);}});}catch(e){clearTimeout(t);res(false);}});};
 /* al abrir: si el acceso caducó (o le queda poco), se pide otro antes de nada. Mientras se comprueba, el coche espera para no empezar a sonar y cortarse */
 window.__silent=(function(){try{if(GRET||/(^|[#&])(access_token|error)=/.test(location.hash))return Promise.resolve(false);
-  var gk=null;try{gk=JSON.parse(localStorage.getItem('lg.gk')||'null');}catch(e){}if(gk&&gk.rt&&gk.sec)return Promise.resolve(false); // con la llave se renueva por detrás, sin salir de la appvar t=null;try{t=JSON.parse(localStorage.getItem('lg.tok')||'null');}catch(e){}
+  var gk=null;try{gk=JSON.parse(localStorage.getItem('lg.gk')||'null');}catch(e){}if(gk&&gk.rt&&gk.sec)return Promise.resolve(false); // con la llave se renueva por detrás, sin salir de la app
+  var t=null;try{t=JSON.parse(localStorage.getItem('lg.tok')||'null');}catch(e){}
   if(t&&t.e-Date.now()>15*60e3)return Promise.resolve(false);if(!gSilentOK())return Promise.resolve(false);
   var g=function(k){try{return +JSON.parse(localStorage.getItem('lg.'+k)||'0')||0;}catch(e){return 0;}},iok=g('ifrOK'),ifl=g('ifrFail');
   if(iok>=ifl||Date.now()-ifl>12*3600e3){window.__ifrFirst=true;return Promise.resolve(false);} // el marco invisible no quita la pantalla: se prueba primero, ya con la app en marcha
@@ -453,6 +454,7 @@ body.carmode>#app,body.carmode>#np{display:none!important}
 .np.sp .np-t{font:800 22px/1.25 var(--f-ui)}
 .np.sp .np-a{font:500 15px/1.3 var(--f-ui);color:var(--fg-2)}
 .np-like.on{color:var(--amber)}
+.menu .mhd{padding:12px 6px 4px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 .np-prog{position:relative;height:18px;display:flex;align-items:center;cursor:pointer;touch-action:none;margin-top:4px}
 .np-prog .rl{position:absolute;left:0;right:0;height:4px;border-radius:2px;background:rgba(255,255,255,.25)}
 .np-prog .fl{position:absolute;left:0;height:4px;border-radius:2px;background:#fff;width:0}
@@ -606,7 +608,8 @@ const SVGNS='http://www.w3.org/2000/svg';
 function ic(name,style){const s=document.createElementNS(SVGNS,'svg');s.setAttribute('class','i');if(style)s.setAttribute('style',style);const u=document.createElementNS(SVGNS,'use');u.setAttribute('href','#i-'+name);s.append(u);return s;}
 function setIc(svg,name){const u=svg&&svg.querySelector('use');if(u)u.setAttribute('href','#i-'+name);}
 const fmt=s=>{if(!isFinite(s)||s<0)s=0;s=Math.floor(s);const H=Math.floor(s/3600),m=Math.floor(s%3600/60),x=String(s%60).padStart(2,'0');return H?H+':'+String(m).padStart(2,'0')+':'+x:m+':'+x;};
-const norm=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
+/* quitar tildes, mayúsculas y espacios de más: se usa muchísimo (buscar, emisoras, parecidos…), así que lo ya hecho se recuerda */
+const NORMC=new Map(),norm=s=>{s=String(s||'');let r=NORMC.get(s);if(r!==undefined)return r;r=s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();if(NORMC.size>90000)NORMC.clear();NORMC.set(s,r);return r;};
 const rid=(n=10)=>{const a=crypto.getRandomValues(new Uint8Array(n));let s='';for(const b of a)s+='abcdefghijklmnopqrstuvwxyz0123456789'[b%36];return s;};
 function hashStr(s){let x=2166136261;for(let i=0;i<s.length;i++){x^=s.charCodeAt(i);x=Math.imul(x,16777619);}return x>>>0;}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -671,6 +674,7 @@ const CFG=window.GCFG;
 const G='https://www.googleapis.com/drive/v3',GU='https://www.googleapis.com/upload/drive/v3';
 /* registro del coche: lo que pasa por dentro (acceso a Google, atascos, errores…), para poder ver qué falló. Se copia desde Ajustes */
 const CLOG=(()=>{try{const a=JSON.parse(localStorage.getItem('lg.clog')||'[]');return Array.isArray(a)?a:[];}catch{return[];}})();
+const APPV='v44';
 function clog(m){try{const d=new Date();CLOG.push(String(d.getDate()).padStart(2,'0')+'/'+String(d.getMonth()+1).padStart(2,'0')+' '+d.toTimeString().slice(0,8)+' '+m);if(CLOG.length>300)CLOG.splice(0,CLOG.length-300);
 /* que nada tumbe la app: un fallo suelto se apunta en el registro (Ajustes → Copiar registro) y todo lo demás sigue */
 addEventListener('error',e=>{try{if(e&&e.message)clog('fallo: '+e.message+(e.lineno?' (línea '+e.lineno+')':''));}catch(x){}});
@@ -692,10 +696,11 @@ const AUTH={token:null,exp:0,client:null,waiters:[],busy:false,lastAsk:0,
   request(){this.lastAsk=Date.now();if(!this.init()){if(window.__gisErr)toast('No se pudo cargar el acceso de Google. Revisa la conexión.');loadGIS();return false;}
     if(this.busy)return true;this.busy=true;try{this.client.requestAccessToken({prompt:LS.get('authed',false)?'':'consent'});}catch{this.busy=false;return false;}return true;},
   get(wait){if(this.ok())return Promise.resolve(this.token);
-    if(GK.has())return this.refresh().then(()=>{if(this.ok())return this.token;throw Object.assign(new Error('no_token'),{code:'no_token'});}); // con la llave: se renueva por detrás y sigueif(!wait)return Promise.reject(Object.assign(new Error('no_token'),{code:'no_token'}));
+    if(GK.has())return this.refresh().then(()=>{if(this.ok())return this.token;throw Object.assign(new Error('no_token'),{code:'no_token'});}); // con la llave: se renueva por detrás y sigue
+    if(!wait)return Promise.reject(Object.assign(new Error('no_token'),{code:'no_token'}));
     if(!this.busy){if(document.body.classList.contains('carmode')){this.refresh();try{CAR.say('CONECTANDO CON GOOGLE…',4000);}catch{}}else toast('Sin conexión con Google: reconectando…',4000);}
     return new Promise((res,rej)=>{const w={res,rej};this.waiters.push(w);setTimeout(()=>{const i=this.waiters.indexOf(w);if(i>=0){this.waiters.splice(i,1);rej(Object.assign(new Error('timeout'),{code:'no_token'}));}},120000);});},
-  redirect(){try{saveStateNow();}catch{}location.href=gAuthURL('');},
+  redirect(){if(!GK.has()&&GK.sec()&&!S.ctrl){clog('entrar en Google: con la llave (así no vuelve a hacer falta)');GK.startHere(GK.sec());return;}try{saveStateNow();}catch{}location.href=gAuthURL('');},
   /* ¿el navegador deja sonar sin tocar? (Firefox lo dice; los demás, no se sabe) */
   autoplay(){try{return navigator.getAutoplayPolicy?navigator.getAutoplayPolicy('mediaelement'):'unknown';}catch{return'unknown';}},
   /* renovar sin ventanas: se va a Google y vuelve en un segundo; si estaba sonando, sigue por la canción siguiente */
@@ -712,18 +717,19 @@ const AUTH={token:null,exp:0,client:null,waiters:[],busy:false,lastAsk:0,
       const onm=e=>{if(e.origin===location.origin&&e.data&&e.data.t==='gtok')take(e.data.h);};addEventListener('message',onm);
       iv=setInterval(()=>{try{const h=f.contentWindow&&f.contentWindow.location.hash;if(h&&/access_token=|error=/.test(h))take(h);}catch{}},300);tt=setTimeout(()=>fin(false,'tiempo'),ms);
       f.setAttribute('aria-hidden','true');f.tabIndex=-1;f.style.cssText='position:fixed;left:-30px;top:-30px;width:2px;height:2px;border:0;opacity:0;pointer-events:none';f.src=u;document.body.append(f);});},
-  apply(tok,secs){const e=Date.now()+((secs||3600)-120)*1000;this.token=tok;this.exp=e;LS.set('authed',true);LS.set('tok',{t:tok,e});LS.set('silentFail',0);setTimeout(()=>authUI(),0);
+  apply(tok,secs){const e=Date.now()+((secs||3600)-120)*1000;this.token=tok;this.exp=e;this.fails=0;LS.set('authed',true);LS.set('tok',{t:tok,e});LS.set('silentFail',0);setTimeout(()=>authUI(),0);
     this.waiters.splice(0).forEach(w=>w.res(tok));try{STREAM.send();}catch{}setTimeout(()=>{try{onAuth();}catch{}},0);},
   /* renovación sin ventanas, de una en una: primero el marco invisible; si este navegador no lo deja, la vuelta completa a Google
      solo cuando no suena nada (en el coche, o al abrir); y si está sonando, entre dos canciones (si el navegador deja sonar solo) */
   refresh(o={}){if(this._rf)return this._rf;return this._rf=(async()=>{try{if(!LS.get('authed',false)||window.top!==window||/[?&](sim|demo|medir)\b/.test(location.search))return false;
       if(this.ok()&&this.exp-Date.now()>(o.min||10*60e3))return true;this.lastTry=Date.now();authUI('busy');
+      if(!GK.has())await GK.restore();
       if(GK.has()){if(await GK.renew())return true;if(GK.has())return false;} // la llave: una petición a Google y listo (sin marcos, ventanas ni recargas)
       if(!navigator.onLine||!await gReach(3000)){clog('acceso: sin conexión con Google');return false;}
       if((o.force||this.iframeOK())&&await this.iframe())return true;
       const car=document.body.classList.contains('carmode'),idle=!P.current||(AE.el.paused&&!S.loading);
       if((car||o.boot)&&idle&&gSilentOK())return await this.silentNow(P.current?Object.assign(resumeSnap(P.qi),{play:false,pos:AE.el.currentTime||0}):null);
-      return false;}finally{this._rf=null;setTimeout(()=>authUI(),0);}})();},
+      return false;}finally{this._rf=null;if(!this.ok())this.fails=(this.fails||0)+1;setTimeout(()=>authUI(),0);}})();},
   /* entre dos canciones, en el coche: si al acceso le quedan menos de 4 minutos, se renueva ahí mismo (un par de segundos de silencio) en vez de cortar después */
   needBoundary(){if(S.ctrl||GK.has()||!LS.get('authed',false)||!navigator.onLine||(this.token&&this.exp-Date.now()>=4*60e3)||!gSilentOK())return false;
     if(document.body.classList.contains('carmode'))return this.autoplay()==='allowed';
@@ -739,11 +745,14 @@ const AUTH={token:null,exp:0,client:null,waiters:[],busy:false,lastAsk:0,
    Nunca va en una dirección: solo viaja dentro de la petición a Google. */
 const GK={busy:null,
   get(){const g=LS.get('gk',null);return g&&g.rt&&g.sec?g:null;},has(){return!!this.get();},
-  set(g){LS.set('gk',g);LS.set('gkBad','');setTimeout(()=>authUI(),0);},
-  clear(why,bad){const g=this.get();LS.set('gk',null);if(bad&&g)LS.set('gkBad',String(g.rt).slice(-12));if(why)LS.set('gkErr','La llave de Google dejó de valer ('+why+'). Pega el secreto y pulsa «Activar» otra vez.');clog('llave de Google: '+(why||'quitada'));setTimeout(()=>authUI(),0);},
+  set(g){LS.set('gk',g);LS.set('gkBad','');if(g&&g.sec)LS.set('gkSec',g.sec);IDB.put('kv','gk',g).catch(()=>{});setTimeout(()=>authUI(),0);try{ACTV.soon();}catch{}},
+  sec(){const g=this.get();return(g&&g.sec)||LS.get('gkSec','')||'';},
+  /* al arrancar: si en la memoria rápida no está pero sí en la base de datos del aparato, se recupera (sin pedir nada) */
+  async restore(){if(this.has())return true;try{const g=await IDB.get('kv','gk');if(g&&g.rt&&g.sec&&String(g.rt).slice(-12)!==LS.get('gkBad','')){LS.set('gk',g);LS.set('gkSec',g.sec);clog('llave de Google recuperada del aparato');return true;}}catch{}return false;},
+  clear(why,bad){const g=this.get();LS.set('gk',null);IDB.del('kv','gk').catch(()=>{});if(bad&&g)LS.set('gkBad',String(g.rt).slice(-12));if(why)LS.set('gkErr','La llave de Google dejó de valer ('+why+'). Pega el secreto y pulsa «Activar» otra vez.');clog('llave de Google: '+(why||'quitada'));setTimeout(()=>authUI(),0);},
   async post(url,params){const ab=window.AbortController?new AbortController():null,tt=setTimeout(()=>{try{ab&&ab.abort();}catch{}},15000);
     try{const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(params),signal:ab?ab.signal:undefined});
-      let j={};try{j=await r.json();}catch{}return{ok:r.ok,status:r.status,j};}catch(e){return{ok:false,status:0,j:{error:'net'}};}finally{clearTimeout(tt);}},
+      let j={};try{j=await r.json();}catch{}try{NET.ok();}catch{}return{ok:r.ok,status:r.status,j};}catch(e){try{NET.fail('google');}catch{}return{ok:false,status:0,j:{error:'net'}};}finally{clearTimeout(tt);}},
   renew(){const g=this.get();if(!g)return Promise.resolve(false);if(this.busy)return this.busy;
     return this.busy=(async()=>{try{const r=await this.post('https://oauth2.googleapis.com/token',{grant_type:'refresh_token',client_id:CFG.clientId,client_secret:g.sec,refresh_token:g.rt});
         if(r.ok&&r.j.access_token){AUTH.apply(r.j.access_token,+r.j.expires_in||3600);LS.set('gkOK',Date.now());clog('acceso renovado con la llave, sin ventanas');return true;}
@@ -751,7 +760,7 @@ const GK={busy:null,
         if(/^(invalid_grant|invalid_client|unauthorized_client)$/.test(e))this.clear(e==='invalid_client'?'el secreto ya no vale':'Google la ha quitado',true);
         return false;}finally{this.busy=null;setTimeout(()=>authUI(),0);}})();},
   /* coche y móvil: la cogen de tu Drive en cuanto tienen acceso (una vez) */
-  async pull(){if(this.has()||!AUTH.ok())return false;try{const x=await AD.read('acceso.json');if(!x||!x.rt||!x.sec||String(x.rt).slice(-12)===LS.get('gkBad',''))return false;
+  async pull(){if(this.has()||!AUTH.ok())return false;try{const x=await AD.read('acceso.json');if(x&&x.sec)LS.set('gkSec',x.sec);if(!x||!x.rt||!x.sec||String(x.rt).slice(-12)===LS.get('gkBad',''))return false;
       this.set({rt:x.rt,sec:x.sec,at:x.at||Date.now(),by:x.by||''});LS.set('gkErr','');clog('llave de Google desde tu Drive ('+(x.by||'otro aparato')+')');return true;}catch{return false;}},
   async push(g){for(let k=0;k<3;k++){try{await AD.write('acceso.json',{v:1,rt:g.rt,sec:g.sec,at:g.at,by:(device&&device.name)||''});return true;}catch{await new Promise(r=>setTimeout(r,3000));}}return false;},
   msg(t){LS.set('gkErr',t);toast(t,7000);renderSoon();},
@@ -781,7 +790,7 @@ const GK={busy:null,
 function gState(){if(!LS.get('authed',false))return'out';if(!navigator.onLine||NET.down)return'net';if(AUTH.ok())return'ok';if(GK.busy||AUTH._rf||AUTH._ifr)return'busy';return'off';}
 const G_TXT={ok:'Conectado con Google',busy:'Conectando con Google…',off:'Sin conexión con Google',net:'Sin datos: no hay internet (suena lo guardado)',out:'Sin entrar en Google'};
 function gLabel(s,pc){return pc?(s==='ok'?'GOOGLE':s==='busy'?'GOOGLE…':s==='net'?'SIN DATOS':'SIN GOOGLE'):(s==='ok'?'Google':s==='busy'?'Google…':s==='net'?'Sin datos':'Sin Google');}
-function authUI(force){const s=force||gState();if(authUI.s===s)return;const was=authUI.s;authUI.s=s;
+function authUI(force){const s=force||gState();if(authUI.s===s)return;const was=authUI.s;authUI.s=s;if(was)clog('Google: '+G_TXT[s]);try{CARLOG.soon(8000);}catch{}
   if(s==='off'&&was==='ok'&&!GK.has()&&!document.body.classList.contains('carmode')&&Date.now()-(LS.get('gkNudge',0)||0)>12*3600e3){LS.set('gkNudge',Date.now());setTimeout(()=>toast('Se ha caído Google: vuelve solo entre dos canciones. Para que no pase nunca, activa «Google sin cortes» en Ajustes → Google',8000),300);}
   document.querySelectorAll('[data-gpill]').forEach(el=>{el.classList.remove('g-ok','g-busy','g-off','g-net','g-out');el.classList.add('g-'+s);el.title=G_TXT[s];const t=el.querySelector('.gtx');if(t)t.textContent=gLabel(s,el.dataset.gpill==='pc');});
   try{if(document.body.classList.contains('carmode')&&typeof CAR!=='undefined'&&CAR&&CAR.state&&CAR.state.gs!==s)CAR.setState({gs:s});}catch{}}
@@ -797,7 +806,10 @@ function gInfo(){const s=gState(),k=GK.has(),left=AUTH.ok()?Math.max(0,Math.roun
 function resumeSnap(ni){const a=Math.max(0,ni-30);return{q:P.q.slice(a,ni+300),qi:ni-a,src:P.src||'',sh:!!P.shuffle,rp:P.repeat,rs:P.radioSeed&&P.radioSeed.id||null,rh:P.radioHint||null,pos:0,car:typeof CAR!=='undefined'&&CAR?CAR.applied:null};}
 /* el acceso se renueva solo, sin ventanas: cada poco se mira si caduca pronto (y al volver la cobertura) */
 setInterval(()=>{authUI();if(!LS.get('authed',false)||S.ctrl)return;const left=AUTH.ok()?AUTH.exp-Date.now():0;if(left>10*60e3)return;
-  if(Date.now()-(AUTH.lastTry||0)<(left>0?120e3:45e3))return;AUTH.refresh();},15000);
+  const wait=left>0?120e3:Math.min(45e3,4e3*Math.pow(1.7,Math.min(6,AUTH.fails||0))); // caducado: a los 4 s, 7, 12, 20… (como mucho cada 45 s)
+  if(Date.now()-(AUTH.lastTry||0)<wait)return;AUTH.refresh();},5000);
+/* vuelve la red (o los datos): si falta el acceso, se pide ya */
+['online','lg-net'].forEach(ev=>addEventListener(ev,()=>{if(!navigator.onLine||NET.down||!LS.get('authed',false)||S.ctrl)return;if(!AUTH.ok()||AUTH.exp-Date.now()<10*60e3)setTimeout(()=>AUTH.refresh(),1500);}));
 addEventListener('online',()=>{clog('vuelve la conexión');AUTH.lastTry=0;authUI();setTimeout(()=>AUTH.refresh(),1500);});
 addEventListener('offline',()=>{clog('sin conexión');authUI();});
 /* un toque también lo intenta, siempre por detrás: la ventana de Google NUNCA se abre sola (ni en el coche, ni en el móvil, ni en el ordenador) */
@@ -1123,7 +1135,9 @@ const AC={db:null,dbp:null,ids:new Set(),sz:new Map(),used:0,max:1500*1048576,ok
       keys.forEach((k,i)=>{const z=(vals[i]&&vals[i].sz)||0;this.ids.add(k);this.sz.set(k,z);this.used+=z;});this.ok=true;
       try{const e=navigator.storage&&navigator.storage.estimate&&await navigator.storage.estimate();if(e&&e.quota)this.max=Math.max(150*1048576,Math.min(1500*1048576,e.quota*.35));}catch{}
       this.max0=this.max;try{PACK.cap();}catch{} // en el coche: lo que diga «música del coche» (500 MB)
-      this.evict();}catch(e){this.ok=false;}},
+      this.evict();}catch(e){this.ok=false;clog('canciones guardadas: la base de datos no abre ('+((e&&(e.name||e.message))||e)+')');
+      if(!this.fixed&&e&&/^(UnknownError|InvalidStateError|VersionError|NotFoundError|DataError)$/.test(e.name||'')&&Date.now()-LS.get('acFixAt',0)>6*3600e3){this.fixed=1;LS.set('acFixAt',Date.now());try{if(this.db)this.db.close();}catch{}this.db=null;this.dbp=null;
+        await new Promise(r=>{try{const q=indexedDB.deleteDatabase('spoticar-audio');q.onsuccess=q.onerror=q.onblocked=()=>r();}catch(x){r();}setTimeout(r,4000);});clog('canciones guardadas: base de datos rehecha');this.ids.clear();this.sz.clear();this.used=0;return this.init();}}},
   has(id){return this.ids.has(id);},
   async get(id){if(!this.ids.has(id))return null;try{const b=await this.tx('b','readonly',s=>s.get(id));if(b&&b.size){this.touch(id);return b;}}catch{}this.forget(id);return null;},
   touch(id){this.tx('m','readwrite',s=>{const r=s.get(id);r.onsuccess=()=>{const v=r.result;if(v){v.last=Date.now();s.put(v,id);}};}).catch(()=>{});},
@@ -1218,7 +1232,7 @@ if('serviceWorker' in navigator){
   navigator.serviceWorker.addEventListener('controllerchange',()=>{STREAM.sent=0;STREAM.send();if(hadSW)swUpdated();});}
 /* hay versión nueva de la app: se recarga sola al abrir si aún no suena nada (o en el coche, tras un rato en pausa); si no, al volver a abrirla */
 function swUpdated(){if(window.__swReload||Date.now()-LS.get('swReloadAt',0)<10*60e3)return;const go=()=>{if(window.__swReload)return;window.__swReload=1;LS.set('swReloadAt',Date.now());try{saveStateNow();}catch{}location.reload();};
-  if(performance.now()<25000&&!P.current&&!S.loading){go();return;}window.__swPending=true;}
+  if(performance.now()<25000&&!P.current&&!S.loading&&FORCE!=='car'&&!document.body.classList.contains('carmode')){go();return;}window.__swPending=true;}
 setInterval(()=>{if(window.__swPending&&!window.__swReload&&document.body.classList.contains('carmode')&&AE.el.paused&&!S.loading&&P.pausedAt&&Date.now()-P.pausedAt>90e3&&Date.now()-LS.get('swReloadAt',0)>10*60e3){window.__swReload=1;LS.set('swReloadAt',Date.now());location.reload();}},15000);
 const prefetchN=()=>document.body.classList.contains('carmode')?6:2;
 
@@ -1259,9 +1273,10 @@ const P={q:[],orig:null,qi:-1,shuffle:false,repeat:'off',src:'',
   async play(ids,start=0,src='',o={}){ids=ids.filter(id=>getTrack(id));if(!ids.length)return;
     if(S.ctrl)return remoteCmd({op:'play',ids:ids.slice(0,150),start:Math.max(0,Math.min(start,149)),src,sh:o.shuffle,first:o.first});
     if(o.shuffle!==undefined)this.shuffle=o.shuffle;try{noteCtx(src,ids,start);}catch{}
+    const tap=start>=0&&start<ids.length?ids[start]:null; // la que se ha tocado: siempre suena primero
     if(start<0||start>=ids.length)start=this.shuffle?Math.floor(Math.random()*ids.length):0;
     this.orig=ids.slice();this.src=src;this.offQ=0;
-    if(this.shuffle&&/^(rad:|likes$)/.test(src)&&typeof radioOrder==='function'){this.offQ=0;try{this.q=stationQueue(src,ids);}catch(e){clog('programación de '+src+' ha fallado: se baraja');this.q=shuffleArr(ids.slice());}if(!this.q.length)this.q=shuffleArr(ids.slice());if(o.first&&getTrack(o.first))this.q=[o.first,...this.q.filter(x=>x!==o.first)];if(this.offQ&&navigator.onLine&&!prefs.offline&&!document.body.classList.contains('carmode'))toast('Sin acceso a Google ahora: suena lo que ya tienes en este aparato y, al reconectar, la emisora entera',5000);await this.load(0);}
+    if(this.shuffle&&/^(rad:|likes$)/.test(src)&&typeof radioOrder==='function'){this.offQ=0;try{this.q=stationQueue(src,ids);}catch(e){clog('programación de '+src+' ha fallado: se baraja');this.q=shuffleArr(ids.slice());}if(!this.q.length)this.q=shuffleArr(ids.slice());{const f=o.first||tap;if(f&&getTrack(f))this.q=[f,...this.q.filter(x=>x!==f)];}if(this.offQ&&navigator.onLine&&!prefs.offline&&!document.body.classList.contains('carmode'))toast('Sin acceso a Google ahora: suena lo que ya tienes en este aparato y, al reconectar, la emisora entera',5000);await this.load(0);}
     else if(this.shuffle){const first=ids[start];this.q=[first,...shuffleArr(ids.filter((_,i)=>i!==start))];if(o.anyFirst||src==='all')this.q=cachedFirst(this.q);await this.load(0);}
     else{this.q=ids.slice();await this.load(start);}},
   async load(i,{autoplay=true,pos=0,noStream=false}={}){endListen();if(AE.xf)cancelXf();
@@ -1510,10 +1525,13 @@ function presetMap(){const m={};for(const [id,p] of Object.entries(S.playlists))
 
 let renderTimer=0;
 function renderSoon(){clearTimeout(renderTimer);renderTimer=setTimeout(renderAll,140);}
+['touchstart','pointerdown','wheel'].forEach(ev=>addEventListener(ev,()=>{S.touchT=Date.now();},{capture:true,passive:true}));
+addEventListener('scroll',()=>{S.touchT=Date.now();},{capture:true,passive:true});
 function renderAll(){if(document.body.classList.contains('carmode')){S.appDirty=true;renderCar();return;} // en el coche, la app de detrás no se ve: se dibuja al salir
   S.appDirty=false;renderNav();renderSideLists();renderView(false);renderPlayer();renderDials();renderPresets();}
 
 function renderView(force){const view=$('#view'),main=$('#main');
+  if(!force&&Date.now()-(S.touchT||0)<900){clearTimeout(S.rvT);S.rvT=setTimeout(()=>renderView(false),950);return;} // el dedo está encima: luego
   const ae=document.activeElement;if(!force&&ae&&view.contains(ae)&&/INPUT|TEXTAREA|SELECT/.test(ae.tagName)){if(S.view==='buscar')renderSearchResults();return;}
   if(!force&&S.view==='importar'&&SYNC.running){renderSync();return;}
   const key=S.view+'|'+JSON.stringify(S.stack[S.stack.length-1]||'');const st=key===S.lastKey?main.scrollTop:0;S.lastKey=key;
@@ -1587,7 +1605,13 @@ function addToListSheet(ids){const lists=sortedLists();
   const create=()=>promptSheet('Nueva lista','Nombre','','Crear',async nm=>{const id=rid(8);await plWrite(id,{nm,ids,cr:Date.now(),up:Date.now(),ps:null});toast('Creada «'+nm+'»');});
   openSheet(h('h3',null,'Añadir a una lista'),h('div',{class:'menu'},mBtn('Nueva lista…','plus',create),
     ...lists.map(([pid,p])=>mBtn(p.nm||'Lista','list',async()=>{const cur=p.ids||[];const add=ids.filter(x=>!cur.includes(x));
-      if(!add.length){toast('Ya estaba en «'+p.nm+'»');return;}await plWrite(pid,{ids:[...cur,...add],up:Date.now()});toast('Añadida a «'+p.nm+'»');}))));}
+      if(!add.length){toast('Ya estaba en «'+p.nm+'»');return;}await plWrite(pid,{ids:[...cur,...add],up:Date.now()});toast('Añadida a «'+p.nm+'»');})),
+    h('div',{class:'mhd'},'Emisoras (como en el coche)'),
+    ...STN_ALL().filter(x=>x.key!=='likes').map(st=>{const all=ids.length&&ids.every(id=>fbOf(st.key).up.has(id));return mBtn(st.full+(all?'  ✓':''),'wave',()=>stnAdd(st,ids));})));}
+/* añadir a una FM = votarla «encaja»: entra en su parte principal (en MX FM, como las de Génesis; en DIVAS, como las de .mp3) y suena en el coche, el móvil y el ordenador */
+function stnAdd(st,ids){let n=0;for(const id of ids){const t=getTrack(id);if(!t||t.test||fbOf(st.key).up.has(id))continue;stnVote(1,t,{key:st.key,name:st.full.toUpperCase()});n++;}
+  const msg=n?(ids.length>1?n+' añadidas a '+st.full:'Añadida a '+st.full)+': sonará como las que más suenan':'Ya estaba en '+st.full;
+  if(typeof PC!=='undefined'&&PC.on)pcSay(msg.toUpperCase());else toast(msg,3500);renderSoon();}
 function listMenu(id){const p=S.playlists[id];if(!p)return;
   openSheet(h('h3',null,p.nm||'Lista'),h('div',{class:'menu'},
     mBtn('Cambiar nombre','list',()=>promptSheet('Cambiar nombre','Nombre',p.nm,'Guardar',nm=>plWrite(id,{nm,up:Date.now()}))),
@@ -1968,6 +1992,7 @@ function renderPresets(){const box=$('#deckPresets');if(!box)return;const pm=pre
 
 function closeNp(){const np=$('#np');np.hidden=true;np.textContent='';}
 ACT.npMenu=()=>{const t=nowInfo().t;if(t&&!t.test)trackMenu(t.id,'np');};
+ACT.npAdd=()=>{const t=nowInfo().t;if(t&&!t.test)addToListSheet([t.id]);};
 /* temporizador (como en Spotify): la música se para pasado un rato o al acabar la canción */
 const SLP={at:0,eot:false,t:0,on(){return !!(this.at||this.eot);},
   txt(){if(this.eot)return 'al acabar la canción';const m=Math.max(1,Math.round((this.at-Date.now())/60000));return 'quedan '+m+' min';},
@@ -2325,12 +2350,18 @@ function viewSettings(v){v.append(h('h1',null,'Ajustes'));
   if(!gk&&LS.get('authed',false)&&!S.ctrl)setTimeout(loadGIS,50); // para que la ventanita de activar salga al primer toque
   v.append(h('div',{class:'sec'},secH('Google'),h('div',{class:'row'},gPill(false),h('span',{class:'sub'},LS.get('authed',false)?(S.email||'')+(S.email?' · ':'')+G_TXT[gState()]:'Sin entrar')),
     gk?h('p',{class:'sub',style:'margin:0;max-width:62ch'},h('b',null,'Google sin cortes: activado'),(gk.by?' (desde '+gk.by+')':'')+'. El acceso se renueva solo, por detrás, sin ventanas ni pestañas, en el coche, el móvil y el ordenador.'):
-      LS.get('authed',false)&&!S.ctrl?h('div',{style:'display:flex;flex-direction:column;gap:8px'},h('p',{class:'sub',style:'margin:0;max-width:62ch'},h('b',null,'Google sin cortes. '),'Para que no se desconecte nunca y sin ventanas, una sola vez: en console.developers.google.com/auth/clients abre el cliente de Spoticar, pulsa «Add secret» (Añadir secreto), copia el secreto y pégalo aquí. Vale para el coche, el móvil y el ordenador.'),
+      LS.get('authed',false)&&!S.ctrl?h('div',{style:'display:flex;flex-direction:column;gap:8px'},h('p',{class:'sub',style:'margin:0;max-width:62ch'},h('b',null,'Google sin cortes. '),'Para que el coche (y todo) entre solo en Google para siempre, una sola vez: abre ',h('a',{href:'https://console.cloud.google.com/auth/clients',target:'_blank',rel:'noopener'},'console.cloud.google.com/auth/clients'),', entra en el cliente de Spoticar, pulsa «Add secret» (Añadir secreto), copia el secreto (empieza por GOCSPX-) y pégalo aquí. El coche lo coge solo la próxima vez que se conecte.'),
         gErr?h('div',{class:'note'},gErr):null,
         h('div',{class:'row'},h('label',{class:'field',style:'flex:1;min-width:220px;max-width:420px'},h('span',{class:'label'},'Secreto del cliente de Google'),gsec),
           h('button',{class:'pbtn amber',style:'align-self:flex-end',onclick:()=>GK.start(gsec.value)},'Activar'),h('button',{class:'pbtn ghost',style:'align-self:flex-end',onclick:()=>GK.startHere(gsec.value)},'Activar en esta pantalla'))):null,
     h('div',{class:'row'},AUTH.ok()?null:h('button',{class:'pbtn amber','data-act':'login'},LS.get('authed',false)?'Reconectar':'Entrar con Google'),h('button',{class:'pbtn','data-act':'go','data-v':'importar'},ic('up'),'Tu Drive'),
       LS.get('authed',false)?h('button',{class:'pbtn ghost',onclick:()=>confirmSheet('Cerrar sesión','Lo descargado sigue en este aparato. Para volver a tu biblioteca tendrás que entrar de nuevo.','Cerrar sesión',()=>AUTH.signOut())},'Cerrar sesión'):null)));
+  if(!(device&&device.kind==='car')&&LS.get('authed',false)){const st=h('div',{class:'sub',style:'max-width:62ch'},'Coche: mirando…'),cl=h('button',{class:'pbtn ghost',hidden:true},'Copiar registro del coche');
+    v.lastElementChild.append(st,h('div',{class:'row'},cl));
+    CARLOG.read().then(x=>{if(!x){st.textContent='Coche: todavía no ha dejado su estado en tu Drive (lo hará la próxima vez que se conecte).';return;}
+      const ago=Math.max(0,Math.round((Date.now()-x.at)/60e3)),when=ago<2?'ahora':ago<90?'hace '+ago+' min':ago<36*60?'hace '+Math.round(ago/60)+' h':'hace '+Math.round(ago/1440)+' días';
+      st.textContent='Coche ('+when+'): '+(x.gk?'entra solo en Google ✓ (con la llave)':'aún sin la llave: depende de la sesión de Google del navegador, que caduca. '+(GK.has()?'La cogerá sola la próxima vez que se conecte.':'Activa «Google sin cortes» aquí arriba.'))+(x.pack&&x.pack.n?' · música guardada: '+x.pack.have+' de '+x.pack.n:'');
+      cl.hidden=false;cl.onclick=async()=>{const tx='REGISTRO DEL COCHE ('+new Date(x.at).toLocaleString('es-ES')+' · '+(x.ver||'')+')\n'+(x.log||[]).join('\n');try{await navigator.clipboard.writeText(tx);toast('Registro del coche copiado');}catch{openSheet(h('textarea',{style:'width:100%;height:60vh'},tx));}};});}
   if(!(device&&device.kind==='car'))v.append(h('div',{class:'sec'},secH('Ayuda'),h('div',{class:'row'},logBtn)));}
 </script>
 <script>
@@ -2481,7 +2512,7 @@ function renderSync(){const box=$('#syncBox');if(!box)return;box.textContent='';
 
 /* al conectar con Google */
 let firstAuth=true;
-async function onAuth(){renderAll();const was=firstAuth;firstAuth=false;STREAM.send();try{refreshOffQueue();}catch{}
+async function onAuth(){renderAll();const was=firstAuth;firstAuth=false;STREAM.send();try{CARLOG.soon(was?8000:5000);}catch{}try{refreshOffQueue();}catch{}
   if(!S.email||!LS.get('gname','')){try{const j=await gjson('/about',{fields:'user(emailAddress,displayName)'});S.email=j.user.emailAddress;LS.set('email',S.email);const fn=String(j.user.displayName||'').trim().split(/\s+/)[0];if(fn)LS.set('gname',fn);}catch{}}
   try{await AD.list();}catch{}
   if(!GK.has())GK.pull().catch(()=>{});
@@ -2550,6 +2581,7 @@ async function boot(){const carFirst=FORCE==='car'||location.hash==='#coche';con
   try{const st=await IDB.get('kv','stats');if(st&&st.ym===ym()&&st.dev===device.id){S.stats=st;S.statsId=statsName();}}catch{}
   await DL.init();S.mxReady=true;renderAll();oneTab();if(AUTH.ok())onAuth();
   clog('abre '+(FORCE||location.hash||'app')+' · sonar solo: '+AUTH.autoplay()+' · '+(navigator.onLine?'con red':'sin red')+' · acceso '+(AUTH.ok()?Math.round((AUTH.exp-Date.now())/60e3)+' min':'caducado'));
+  await GK.restore();
   if(LS.get('authed',false)&&(window.__ifrFirst||!AUTH.ok()||AUTH.exp-Date.now()<15*60e3))AUTH.boot=AUTH.refresh({boot:true,min:15*60e3});
   carAutostart();if(!document.body.classList.contains('carmode')&&!P.current&&!S.ctrl)try{resumeLocal();}catch{} // tras renovar Google en el móvil: la misma canción, en pausa
   // la ventanita de Google (Google Identity) ya no se carga sola: solo para activar la llave, en Ajustes
@@ -5091,9 +5123,11 @@ function mixComps(k){const sig=radioSig();if(radioCache.sig!==sig)radioCache={si
   const def=STN_MIX[k],FB=fbOf('rad:'+k),seen=new Set(),seenT=new Set(),comps=def.map(c=>({w:c.w,minN:c.minN||8,ids:[]}));
   const tracks=S.allIds.map(id=>S.tracks.get(id)).filter(t=>t&&!t.test&&!FB.down.has(t.id)).sort((a,b)=>(LIVE_RE.test(norm(a.al||''))?1:0)-(LIVE_RE.test(norm(b.al||''))?1:0));
   /* lo que votas ▲ en esta emisora pasa a su parte principal (la de más peso): sale tanto como su núcleo (en MX FM, como Génesis) */
-  {const core=def.reduce((b,c,i)=>c.w>def[b].w?i:b,0);for(const id of FB.up){const t=S.tracks.get(id);if(!t||t.test||FB.down.has(id)||seen.has(id))continue;const tk=(mainArtist(t)||'')+'|'+tKey(t.t);if(seenT.has(tk))continue;seen.add(id);seenT.add(tk);comps[core].ids.push(id);}}
+  const core=def.reduce((b,c,i)=>c.w>def[b].w?i:b,0);let nUp=0;
+  {for(const id of FB.up){const t=S.tracks.get(id);if(!t||t.test||FB.down.has(id)||seen.has(id))continue;const tk=(mainArtist(t)||'')+'|'+tKey(t.t);if(seenT.has(tk))continue;seen.add(id);seenT.add(tk);comps[core].ids.push(id);nUp++;}}
   def.forEach((c,i)=>{const pool=c.base?radioBase(c.base):null,inBase=pool?new Set(pool):null;
     for(const t of tracks){if(seen.has(t.id))continue;if(inBase?!inBase.has(t.id):!c.f(t))continue;const tk=(mainArtist(t)||'')+'|'+tKey(t.t);if(seenT.has(tk))continue;seen.add(t.id);seenT.add(tk);comps[i].ids.push(t.id);}});
+  {const n0=comps[core].ids.length-nUp;if(nUp&&n0>0)comps[core].w*=Math.min(2,(n0+nUp)/n0);} // cada canción añadida suena tanto como las del núcleo, sin quitarles a ellas
   radioCache.m[ck]=comps;saveRadioCache();return comps;}
 /* la cola de una emisora con partes: a cada paso toca la parte que más por debajo va de su porcentaje; dentro de cada parte manda la rotación
    (lo que ha sonado hace poco casi no vuelve) */
@@ -5165,8 +5199,8 @@ class CarUI extends Component{
     this.applied=null;this.prevMode=m;this.applyMode(m==='radio'?'shuf':m,true);if(m==='radio')this.state.mode='shuf';}
   show(k){if(!this.shows[k])this.shows[k]=GAL.SCENES.some(x=>x.arch===k)?new GalShow(k):new Show(k,(hashStr(k)%9000)+77);return this.shows[k];}
   buildStations(){
-    const td=temaDia();this.ST=STATIONS_FM(td);
-    this.stSig=S.tracks.size+':'+S.artists.length+':'+(likedIds().length?1:0)+':'+DIA_KEY();if(S.artists.length)setTimeout(()=>tagArtists(),4000);}
+    this.ST=STATIONS_FM();
+    this.stSig=S.tracks.size+':'+S.artists.length+':'+(likedIds().length?1:0)+':'+DIA_KEY();if(S.artists.length&&!this._tg){this._tg=1;setTimeout(()=>tagArtists(),20*60e3);}}
   stations(){return this.ST;}
   syncStation(init){const k=this.ST.findIndex(s=>s.key===P.src);if(k>=0&&(k!==this.state.stn)&&!this.state.drag){LS.set('carStn',this.ST[k].key);if(init)Object.assign(this.state,{stn:k,freq:this.ST[k].f});else this.setState({stn:k,freq:this.ST[k].f});}}
   cur(){const n=nowInfo(),t=n.t;return{t:n.title,a:(t&&t.a)||'',al:(t&&t.al)||'',d:Math.max(1,n.dur||1),ch:this.anim&&this.anim.on?this.anim.kind:null,id:n.id,tr:t,n};}
@@ -5659,9 +5693,20 @@ const ALIVE={day:'',slot:-1,
   slotNow(){const h=new Date().getHours();return h<6?0:h<12?1:h<15?2:h<20?3:4;},
   tick(){try{const d=mxDay(),sl=this.slotNow();if(!this.day){this.day=d;this.slot=sl;return;}if(d===this.day&&sl===this.slot)return;const nd=d!==this.day;this.day=d;this.slot=sl;
       try{homeModel.c=null;}catch(e){}
-      if(nd){clog('día nuevo: listas, emisoras y música del coche nuevas');try{MX.get();}catch(e){}try{PACK.kick(60000);}catch(e){}try{PAR.soon(120000);}catch(e){}try{HITN.refresh();}catch(e){}}
-      if(!document.body.classList.contains('carmode'))renderSoon();try{if(PC.on&&PC.view.v==='home')pcRenderMain(true);}catch(e){}}catch(e){}}};
+      const car=document.body.classList.contains('carmode');
+      if(nd){clog('día nuevo: listas, emisoras y música del coche nuevas');if(!car)try{MX.get();}catch(e){}try{PACK.kick(60000);}catch(e){}try{PAR.soon(120000);}catch(e){}try{HITN.refresh();}catch(e){}}
+      if(!car)renderSoon();try{if(PC.on&&PC.view.v==='home')pcRenderMain(true);}catch(e){}}catch(e){}}};
 setInterval(()=>ALIVE.tick(),60000);
+
+/* El coche deja su estado y su registro en tu Drive (registro-coche.json): desde el ordenador o el móvil se ve si entra solo en Google
+   y qué le ha pasado, sin tocar la tablet. Se sube al conectar, cuando cambia algo importante y cada 10 minutos (unos pocos KB) */
+const CARLOG={t:0,last:0,
+  car(){return document.body.classList.contains('carmode')||FORCE==='car';},
+  soon(ms=20000){if(!this.car())return;clearTimeout(this.t);this.t=setTimeout(()=>this.push(),ms);},
+  async push(){if(!this.car()||!AUTH.ok()||isOffline()||!device)return;if(Date.now()-this.last<60e3)return this.soon(61e3);this.last=Date.now();
+    try{await AD.write('registro-coche.json',{v:1,at:Date.now(),dev:device.id,name:device.name,gk:GK.has(),gs:gState(),ver:APPV,pack:PACK.info(),ac:AC.ids.size,ua:navigator.userAgent.slice(0,90),log:CLOG.slice(-220)});}catch(e){}},
+  async read(){try{if(!AD.ids||!AD.ids['registro-coche.json'])await AD.list();return await AD.read('registro-coche.json');}catch(e){return null;}}};
+setInterval(()=>{try{CARLOG.soon(2000);}catch(e){}},10*60e3);
 
 /* ===================== listas para cada momento (las de Spotify que bajaste enteras) =====================
    Una lista bajada entera (Éxitos de los 2000, Corridos tumbados, Gimnasio, Dormir…) llega como un «disco» con canciones de muchos artistas,
@@ -5777,7 +5822,7 @@ const PAR={g:(()=>{const x=LS.get('simG',null);return x&&x.v===PAR_V&&x.m?x:{v:P
   async pull(){try{const f=AD.ids&&AD.ids['parecidos.json'];if(!f||(f.modifiedTime&&f.modifiedTime===LS.get('simMT','')))return;const x=await AD.read('parecidos.json');if(f.modifiedTime)LS.set('simMT',f.modifiedTime);
       if(!x||x.v!==PAR_V||!x.m)return;let n=0;for(const [k,v] of Object.entries(x.m))if(Array.isArray(v)&&!(k in this.g.m)){this.g.m[k]=v;n++;}if(n){this.g.at=Date.now();LS.set('simG',this.g);this._nc.clear();clog('artistas parecidos desde Drive: '+n);}}catch(e){}},
   soon(ms=45000){clearTimeout(this.t);this.t=setTimeout(()=>this.ask(),ms);},
-  async ask(){if(this.busy||!(S.cfg.apiKey||'').trim()||isOffline()||!S.tracks.size||!AUTH.ok())return;if(document.body.classList.contains('carmode')&&nowInfo().playing&&STREAM.busy)return this.soon(10*60e3);
+  async ask(){if(this.busy||!(S.cfg.apiKey||'').trim()||isOffline()||!S.tracks.size||!AUTH.ok())return;if(document.body.classList.contains('carmode')||FORCE==='car')return; // el coche no gasta en esto: lo coge de Drive
     this.busy=true;let done=0,calls=0;
     try{await this.pull();const ix=this.idx(),C=MX.context(),aw=this.weights(C);
       const all=[...ix.A.values()].filter(a=>a.ids.length>=2||aw.get(a.k)).sort((a,b)=>(aw.get(b.k)||0)-(aw.get(a.k)||0)||b.ids.length-a.ids.length).slice(0,2200);
@@ -5937,6 +5982,7 @@ function viewHome(v){if(isOffline())v.append(h('div',{class:'note'},h('b',null,p
   v.append(h('div',{class:'hm-top'},avBtn(),...[['todo','Todo'],['para','Para ti'],['nov','Novedades']].map(([k,nm])=>h('button',{class:'chip hm-chip'+(tab===k?' on':''),'data-act':'hTab','data-k':k},nm)),
     h('span',{class:'sp'}),authed?gPill(false):null));
   if(!authed){v.append(loginCard());return;}
+  if(!GK.has()&&!S.ctrl)v.append(h('div',{class:'note'},h('b',null,'Que el coche entre solo en Google: '),'activa «Google sin cortes» una vez (2 minutos). ',h('button',{class:'chip',onclick:()=>go('ajustes')},'Activar')));
   if(!S.libReady){v.append(h('div',{class:'sub',style:'padding:20px 0'},'Cargando tu biblioteca…'));return;}
   if(!AUTH.ok())v.append(h('div',{class:'note row'},h('span',{style:'flex:1;min-width:0'},navigator.onLine?'Desconectado de Google. Lo descargado suena igual.':'Sin conexión. Suena lo descargado en este aparato.'),
     navigator.onLine?h('button',{class:'pbtn amber','data-act':'login'},'Reconectar'):null));
@@ -6070,6 +6116,7 @@ function openNp(){const np=$('#np');np.hidden=false;np.textContent='';np.classLi
     h('div',{class:'np-body'},h('div',{class:'bigcover','data-k':'cover'}),
       h('div',{class:'np-panel'},
         h('div',{class:'np-ttl'},h('div',{style:'min-width:0;flex:1'},h('div',{class:'mq np-t','data-k':'title','data-nc':''},h('span')),h('div',{class:'mq np-a','data-k':'artist','data-act':'npArtist',role:'button'},h('span'))),
+          h('button',{class:'ibtn','data-act':'npAdd','aria-label':'Añadir a una lista o a una emisora'},ic('plus')),
           h('button',{class:'ibtn np-like','data-act':'like','data-k':'like','aria-label':'Me gusta'},ic('heart'))),
         h('div',{class:'np-prog','data-prog':'',role:'slider','aria-label':'Posición en la canción',tabindex:'0'},h('i',{class:'rl'}),h('i',{class:'fl'}),h('i',{class:'th'})),
         h('div',{class:'np-times'},h('span',{'data-k':'pos'},'0:00'),h('span',{'data-k':'dur'},'--:--')),
@@ -6138,6 +6185,7 @@ body.pcmode>#app,body.pcmode>#np{display:none!important}
 .pc-lbx{display:flex;align-items:center;gap:10px;color:var(--sub);font-weight:700;letter-spacing:.14em;font-size:14px}
 .pc-chips{display:flex;flex-wrap:wrap;gap:6px;padding:4px 10px 10px}
 .pc-chip{height:32px;padding:0 14px;border-radius:16px;border:0;cursor:pointer;background:#1c130b;color:var(--txt);font-weight:700;letter-spacing:.08em;font-size:13px}
+.pc-note{margin:0 0 16px;padding:10px 14px;border:1px solid #5a3a14;border-radius:10px;background:#1a0f06;color:#ffcf8a;font-size:14px;letter-spacing:.05em;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .pc-chip:hover{background:#2a1a0c}.pc-chip.on{background:#ff8a1f;color:#140802;box-shadow:0 0 10px rgba(255,138,31,.45)}
 .pc-lbl{flex:1;min-height:0;overflow:auto;padding:0 2px 8px}
 .pc-lbt{display:flex;align-items:center;gap:6px;padding:0 10px 6px}
@@ -6414,7 +6462,7 @@ function pcRenderLib(){document.querySelectorAll('#pcChips [data-f]').forEach(b=
 function pcGo(v,noHist){if(!noHist){PC.back.push(PC.view);if(PC.back.length>50)PC.back.shift();PC.fwd=[];}PC.view=v;PC.lim=500;if(v.v!=='search'){pcE('pcQ').value='';PC.q='';}pcRenderMain();pcRenderLib();}
 function pcBackNav(){if(!PC.back.length)return;PC.fwd.push(PC.view);PC.view=PC.back.pop();pcRenderMain();pcRenderLib();}
 function pcFwdNav(){if(!PC.fwd.length)return;PC.back.push(PC.view);PC.view=PC.fwd.pop();pcRenderMain();pcRenderLib();}
-function pcOpen(k){if(k==='go:home')return pcGo({v:'home'});if(k==='all')return pcGo({v:'coll',k:'all'});if(k==='go:dj')return pcGo({v:'dj'});if(k==='go:resumen'){LS.set('pcStart',0);pcOff();WR.period='año';go('resumen');return;}
+function pcOpen(k){if(k==='go:home')return pcGo({v:'home'});if(k==='go:ajustes'){LS.set('pcStart',0);return go('ajustes');}if(k==='all')return pcGo({v:'coll',k:'all'});if(k==='go:dj')return pcGo({v:'dj'});if(k==='go:resumen'){LS.set('pcStart',0);pcOff();WR.period='año';go('resumen');return;}
   if(k.startsWith('ra:')||k.startsWith('rd:'))return pcPlay(k);pcGo({v:k.startsWith('ar:')?'artist':'coll',k});}
 
 function pcRenderAll(){pcRenderLib();pcRenderMain();pcTrack();pcVolUI();pcModesUI();}
@@ -6435,7 +6483,7 @@ function pcCard(x){return '<button class="pc-card'+(x.rd?' rd':'')+'" data-open=
 function pcShelf2(sec,all){return '<div class="pc-h2"><div style="min-width:0">'+(sec.k?'<div class="pc-kick">'+escH(sec.k.toUpperCase())+'</div>':'')+'<h2>'+escH(sec.t.toUpperCase())+'</h2></div>'+
   (!all&&sec.items.length>5?'<button data-sec="'+escH(sec.id)+'">MOSTRAR TODO</button>':'')+'</div><div class="pc-shelf'+(all?'':' one')+'">'+sec.items.slice(0,all?200:12).map(pcCard).join('')+'</div>';}
 function pcHome(B){const M=homeModel(),tab=PC.hmTab||'todo';
-  let h='<div class="pc-hdr pc-hh"><div class="pc-hchips">'+[['todo','TODO'],['para','PARA TI'],['nov','NOVEDADES']].map(([k,n])=>'<button class="pc-chip'+(tab===k?' on':'')+'" data-htab="'+k+'">'+n+'</button>').join('')+'</div>';
+  let h=(!GK.has()&&LS.get('authed',false)&&!S.ctrl?'<div class="pc-note">QUE EL COCHE ENTRE SOLO EN GOOGLE: ACTIVA «GOOGLE SIN CORTES» UNA VEZ (2 MINUTOS) · <button class="pc-chip" data-open="go:ajustes">ACTIVAR</button></div>':'')+'<div class="pc-hdr pc-hh"><div class="pc-hchips">'+[['todo','TODO'],['para','PARA TI'],['nov','NOVEDADES']].map(([k,n])=>'<button class="pc-chip'+(tab===k?' on':'')+'" data-htab="'+k+'">'+n+'</button>').join('')+'</div>';
   if(tab==='todo'&&M.quick.length)h+='<div class="pc-qg">'+M.quick.map(x=>'<button class="pc-qt" data-open="'+escH(x.k)+'" data-ck="'+escH(x.k)+'">'+pcItemCov(x,64)+'<span class="nm pc-ell">'+escH(String(x.t).toUpperCase())+'</span>'+
     (pcCanPlay(x.k)?'<span class="pc-pl" data-play="'+escH(x.k)+'" role="button" aria-label="Reproducir">'+PCI.play+'</span>':'')+'</button>').join('')+'</div>';
   h+='</div><div class="pc-sec">';
@@ -6456,7 +6504,8 @@ function pcMenu(x,y,items){pcMenuClose();const m=document.createElement('div');m
 function pcListsSub(ids){const add=async(pid,p)=>{const cur=p.ids||[],nw=ids.filter(x=>!cur.includes(x));if(!nw.length){pcSay('YA ESTABA EN «'+String(p.nm||'').toUpperCase()+'»');return;}
     await plWrite(pid,{ids:[...cur,...nw],up:Date.now()});pcSay('AÑADIDA A «'+String(p.nm||'').toUpperCase()+'»');setTimeout(pcRenderLib,80);};
   return()=>[{t:'+ Nueva lista',f:async()=>{const n=Object.keys(S.playlists).length+1,id=rid(8),nm='Mi lista n.º '+n;await plWrite(id,{nm,ids:ids.slice(),cr:Date.now(),up:Date.now(),ps:null});pcSay('CREADA «'+nm.toUpperCase()+'»');setTimeout(pcRenderLib,80);}},'-',
-    ...sortedLists().map(([pid,p])=>({t:p.nm||'Lista',f:()=>add(pid,p)}))];}
+    ...sortedLists().map(([pid,p])=>({t:p.nm||'Lista',f:()=>add(pid,p)})),'-',
+    ...STN_ALL().filter(x=>x.key!=='likes').map(st=>({t:st.full+'  (emisora)'+(ids.length&&ids.every(id=>fbOf(st.key).up.has(id))?'  ✓':''),f:()=>stnAdd(st,ids)}))];}
 function pcRowMenu(id,key,x,y){const t=getTrack(id);if(!t)return;const lk=S.likes[id]>0,pin=S.pins.includes('tr:'+id);
   pcMenu(x,y,[{t:'Añadir a la cola',f:()=>{P.enqueue([id],false);pcSay('AÑADIDA A LA COLA');setTimeout(pcRenderRight,60);}},{t:'Sonará a continuación',f:()=>{P.enqueue([id],true);pcSay('SONARÁ A CONTINUACIÓN');setTimeout(pcRenderRight,60);}},'-',
     ...(key&&/^rad:/.test(key)?(()=>{const st=stnOf(key),nm=st?st.full:'LA EMISORA',vs=stnVoteState(key,id),go=v=>{if(vs===v)stnUnvote(key,id);else{stnVote(v,t,{key,name:nm.toUpperCase()});pcSay(v>0?'▲ ENCAJA EN '+nm+' · SONARÁ MÁS':'▼ FUERA DE '+nm);}setTimeout(()=>pcRenderMain(true),150);};
@@ -6593,7 +6642,7 @@ function pcCover(){} // la portada ya va normal (antes se pintaba con LEDs)
 function pcSrcLabel(){if(S.ctrl)return 'MANEJANDO EL '+String(ctrlName()||'OTRO APARATO').toUpperCase();const src=P.src||'';if(PC.applied==='radio'&&P.radioSeed)return'RADIO · '+String(P.radioSeed.t||'').toUpperCase();
   const st=PC.ST.find(s=>s.key===src);if(st)return'EMISORA'+(st.f?' '+fmtHz(st.f)+' Hz':'')+' · '+st.full;if(!src)return'';if(src==='test')return'PRUEBA DE SONIDO';if(src==='search'||src==='search4')return'BÚSQUEDA';try{return String(collName(src)).toUpperCase();}catch{return'';}}
 function pcTrack(){if(!PC.on)return;const t=S.ctrl?nowInfo().t:P.current;const lk=!!(t&&S.likes[t.id]>0);
-  pcE('pcNow').innerHTML=t?pcCov(t.c,56,'',(t.t||'?')[0])+'<span style="min-width:0"><span class="t1 pc-ell" style="display:block" data-right="np">'+escH(t.t||'Sin título')+'</span><span class="t2 pc-ell" style="display:block" data-artist="'+escH(t.arId||'')+'">'+escH(t.a||'')+'</span></span><button class="pc-ib'+(lk?' on':'')+'" data-like="'+t.id+'" aria-label="Me gusta">'+(lk?PCI.heartF:PCI.heart)+'</button>'
+  pcE('pcNow').innerHTML=t?pcCov(t.c,56,'',(t.t||'?')[0])+'<span style="min-width:0"><span class="t1 pc-ell" style="display:block" data-right="np">'+escH(t.t||'Sin título')+'</span><span class="t2 pc-ell" style="display:block" data-artist="'+escH(t.arId||'')+'">'+escH(t.a||'')+'</span></span><button class="pc-ib" data-addto="'+t.id+'" aria-label="Añadir a una lista o a una emisora" title="Añadir a una lista o a una emisora">'+PCI.plus+'</button><button class="pc-ib'+(lk?' on':'')+'" data-like="'+t.id+'" aria-label="Me gusta">'+(lk?PCI.heartF:PCI.heart)+'</button>'
     :'<span class="t2" style="padding-left:8px">'+(S.tracks.size?(MX.list('d1')?'PULSA PLAY: SUENA TU MIX DIARIO 1':'ELIGE ALGO QUE ESCUCHAR'):'SIN MÚSICA TODAVÍA')+'</span>';
   pcFillCovers(pcE('pcNow'));pcRenderRight();pcMarkPlaying();pcModesUI();
   if(PC.applied==='once'&&PC.onceId&&t&&t.id!==PC.onceId)pcApply(PC.prevMode||'shuf');}
@@ -6645,6 +6694,7 @@ function pcClick(e){const t=e.target;let b;
   if((b=t.closest('[data-ptid]'))){e.stopPropagation();const id=b.dataset.ptid;SH.add({k:'t',id});playRadioFrom(id);return;} // mejor resultado: una canción
   if((b=t.closest('[data-play]'))){e.stopPropagation();pcPlay(b.dataset.play,false);return;}
   if((b=t.closest('[data-shufplay]'))){pcPlay(b.dataset.shufplay,true);return;}
+  if((b=t.closest('[data-addto]'))){const r=b.getBoundingClientRect();pcMenu(r.left,r.top-8,pcListsSub([b.dataset.addto])());return;}
   if((b=t.closest('[data-like]'))){pcLike(b.dataset.like);return;}
   if((b=t.closest('[data-enq]'))){P.enqueue([b.dataset.enq],true);pcSay('SONARÁ A CONTINUACIÓN');setTimeout(pcRenderRight,60);return;}
   if((b=t.closest('[data-more]'))){PC.lim+=500;pcRenderMain(true);return;}
